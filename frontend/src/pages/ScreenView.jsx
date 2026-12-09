@@ -11,6 +11,7 @@ import { playSound } from '../utils/audio';
 import { getParticipantJoinUrl } from '../utils/url';
 import Ladder from './Ladder';
 import { StockGameScreenView, STOCK_DATA_2026 } from '../components/StockGame';
+import BettingOnFactGame from '../components/BettingOnFactGame';
 import MultiplayerLiveSpectator from '../components/MultiplayerLiveSpectator';
 import WordBombArena from '../components/WordBombArena';
 import FinalLeaderboardModal from '../components/FinalLeaderboardModal';
@@ -979,15 +980,26 @@ export default function ScreenView({ socket }) {
                         height: '100%',
                         minHeight: '540px',
                         display: 'flex',
-                        flexDirection: 'column'
+                        flexDirection: 'column',
+                        justifyContent: 'center'
                     }}>
-                        <MultiplayerLiveSpectator
-                            gameId={screenData.gameId || (viewMode === 'ladder' ? 'ladder' : '')}
-                            participants={activeParticipants}
-                            playerStreams={mergedPlayerStreams}
-                            activeTheme={screenData.cardMatchThemeId || 'flag'}
-                            isHost={false}
-                        />
+                        {screenData.gameId === 'betting_on_fact' ? (
+                            <BettingOnFactGame
+                                socket={socket}
+                                pin={activePin}
+                                isHost={false}
+                                isScreen={true}
+                                participants={activeParticipants}
+                            />
+                        ) : (
+                            <MultiplayerLiveSpectator
+                                gameId={screenData.gameId || (viewMode === 'ladder' ? 'ladder' : '')}
+                                participants={activeParticipants}
+                                playerStreams={mergedPlayerStreams}
+                                activeTheme={screenData.cardMatchThemeId || 'flag'}
+                                isHost={false}
+                            />
+                        )}
                     </div>
                 )}
 

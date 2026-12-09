@@ -408,6 +408,7 @@ function SpectatorGenericView({ gameData, gameId, playerScore = 0 }) {
         brick_breaker: { icon: '🧱', label: '벽돌깨기 실시간 대전' },
         card_match: { icon: '🃏', label: '카드 매칭 실시간 대전' },
         stock_game: { icon: '📈', label: '주식 게임 실시간 투자' },
+        betting_on_fact: { icon: '📰', label: '배팅온팩트 실시간 예측' },
         minesweeper: { icon: '💣', label: '지뢰찾기 실시간 탐색' },
         speed_numbers: { icon: '🔢', label: '숫자 순서 실시간 터치' },
         janggi: { icon: '♟️', label: '장기 실시간 대국' },

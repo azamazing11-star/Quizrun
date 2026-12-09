@@ -37,6 +37,7 @@ import TetrisGame from '../components/TetrisGame';
 import AirplaneGame from '../components/AirplaneGame';
 import MultiplayerLiveSpectator from '../components/MultiplayerLiveSpectator';
 import StockGame from '../components/StockGame';
+import BettingOnFactGame from '../components/BettingOnFactGame';
 import RightSidebar from '../components/RightSidebar';
 import WordBombArena from '../components/WordBombArena';
 import FinalLeaderboardModal from '../components/FinalLeaderboardModal';
@@ -2063,8 +2064,8 @@ export default function Host({ socket }) {
                     }}>
                         {/* Left Column: Interactive Game Component Container (takes 80% space) */}
                         <div className="glass-panel" style={{ 
-                            flex: gameId === 'stock_game' ? 1 : 4.5, 
-                            padding: gameId === 'stock_game' ? '0' : '1.5rem 2rem', 
+                            flex: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? 1 : 4.5, 
+                            padding: gameId === 'stock_game' ? '0' : (gameId === 'betting_on_fact' ? '0.6rem 1rem' : '1.5rem 2rem'), 
                             display: 'flex', 
                             flexDirection: 'column', 
                             alignItems: 'center', 
@@ -2077,7 +2078,7 @@ export default function Host({ socket }) {
                         }}>
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
                                 {/* Online Mode with Participants: Show 1st, 2nd, 3rd Place Live Spectating */}
-                                {!isOffline && participants.length > 0 && gameId !== 'stock_game' ? (
+                                {!isOffline && participants.length > 0 && gameId !== 'stock_game' && gameId !== 'betting_on_fact' ? (
                                     <div style={{ width: '100%', height: '100%', minHeight: '520px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                         {gameId === 'card_match' && (
                                             <div style={{ width: '100%', marginBottom: '4px' }}>
@@ -2100,7 +2101,7 @@ export default function Host({ socket }) {
                                     </div>
                                 ) : (
                                     /* Offline Mode or Host Solo: Host Directly Plays & Controls */
-                                    <div style={{ width: '100%', height: gameId === 'stock_game' ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference') ? '100%' : '540px' }}>
+                                    <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact') ? '100%' : '540px' }}>
                                         {gameId === 'yutnori' && <YutnoriGame />}
                                         {gameId === 'card_match' && <CardMatchGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'rock_paper_scissors' && <RpsGame />}
@@ -2127,6 +2128,14 @@ export default function Host({ socket }) {
                                             </div>
                                         )}
                                         {(gameId === 'reaction_speed' || gameId === 'gostop') && <ReactionSpeedGame />}
+                                        {gameId === 'betting_on_fact' && (
+                                            <BettingOnFactGame
+                                                socket={socket}
+                                                pin={location.state?.pin || pin}
+                                                isHost={true}
+                                                participants={participants}
+                                            />
+                                        )}
                                         {gameId === 'othello' && <OthelloGame />}
                                         {gameId === 'tetris' && <TetrisGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'brick_breaker' && <BrickBreakerGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
@@ -2177,7 +2186,7 @@ export default function Host({ socket }) {
                         </div>
 
                         {/* Right Column: Sidebar (RightSidebar for Stock Game, or Default Participant List) */}
-                        {gameId === 'stock_game' ? (
+                        {gameId === 'betting_on_fact' ? null : gameId === 'stock_game' ? (
                             <RightSidebar 
                                 socket={socket} 
                                 isStockGame={true} 

@@ -50,6 +50,7 @@ const ICON_MAP = {
     '오셀로': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#15803d" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="10" cy="12" r="6" fill="#000"/><circle cx="14" cy="12" r="6" fill="#fff" stroke="#000" strokeWidth="1"/></svg>,
     '지뢰찾기': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>,
     '주식 게임': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>,
+    '배팅온팩트': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg>,
     '미니 테트리스': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9333ea" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3h6v6H3zM9 9h6v6H9zM15 3h6v6h-6zM3 15h6v6H3z"/></svg>,
     '벽돌깨기': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="18" width="16" height="3" rx="1"/><circle cx="12" cy="10" r="3"/><path d="m14 7-4-4"/></svg>,
     '비행기게임': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2L9 9H3L7 14L5 21L12 17L19 21L17 14L21 9H15L12 2Z"/></svg>,
@@ -85,6 +86,7 @@ const MULTIPLAYER_GAMES = [
     { id: 'othello', title: '오셀로', bg: '#ecfdf5', count: 0 },
     { id: 'minesweeper', title: '지뢰찾기', bg: '#f8fafc', count: 0 },
     { id: 'stock_game', title: '주식 게임', bg: '#ecfdf5', count: 0 },
+    { id: 'betting_on_fact', title: '배팅온팩트', bg: '#eff6ff', count: 0 },
     { id: 'tetris', title: '미니 테트리스', bg: '#ede9fe', count: 0 },
     { id: 'brick_breaker', title: '벽돌깨기', bg: '#dbeafe', count: 0 }
 ];

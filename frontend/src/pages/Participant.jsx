@@ -12,6 +12,7 @@ import MediaViewer from '../components/MediaViewer';
 import GameFinishBanner from '../components/GameFinishBanner';
 import FireworksOverlay from '../components/FireworksOverlay';
 import StockGame from '../components/StockGame';
+import BettingOnFactGame from '../components/BettingOnFactGame';
 import CardMatchGame from '../components/CardMatchGame';
 import TetrisGame from '../components/TetrisGame';
 import BrickBreakerGame from '../components/BrickBreakerGame';
@@ -1633,6 +1634,7 @@ export default function Participant({ socket }) {
                             {gameId === 'othello' && '오셀로'}
                             {gameId === 'minesweeper' && '지뢰찾기'}
                             {gameId === 'stock_game' && '주식 게임'}
+                            {gameId === 'betting_on_fact' && '배팅온팩트'}
                             {gameId === 'speed_numbers' && '숫자 순서'}
                             {gameId === 'tetris' && '미니 테트리스'}
                             {gameId === 'brick_breaker' && '벽돌깨기'}
@@ -1646,6 +1648,7 @@ export default function Participant({ socket }) {
                         {(gameId === 'omok' || gameId === 'samok') && <SamokGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
                         {gameId === 'minesweeper' && <MinesweeperGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
                         {gameId === 'stock_game' && <StockGame socket={socket} pin={pin} isHost={false} groupId={groupId} nickname={nickname} myScore={myScore} />}
+                        {gameId === 'betting_on_fact' && <BettingOnFactGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} isHost={false} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
                         {gameId === 'speed_numbers' && <SpeedNumbersGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
                         {gameId === 'janggi' && <JanggiGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
                         {gameId === 'chess' && <ChessGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
