@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { RotateCcw, Volume2, VolumeX, Trophy, Skull, Sparkles, ChevronDown } from 'lucide-react';
+import { RotateCcw, Volume2, VolumeX, Skull } from 'lucide-react';
 import { playSound } from '../utils/audio';
 
 const COLS = 10;
@@ -74,35 +74,115 @@ const TETROMINOES = {
 
 const SHAPES = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
 
-// Authentic escalating gravity speed per Round (ms per drop)
+// Upgraded snappier escalating gravity speed per Round (ms per drop)
 const FALL_SPEEDS = [
-    750, // Round 1
-    600, // Round 2
-    480, // Round 3
-    380, // Round 4
-    300, // Round 5
-    230, // Round 6
-    170, // Round 7
-    120, // Round 8
-    90,  // Round 9
-    70,  // Round 10
-    55,  // Round 11
-    45   // Round 12+ (Arcade Extreme Speed)
+    520, // Round 1
+    430, // Round 2
+    350, // Round 3
+    280, // Round 4
+    220, // Round 5
+    175, // Round 6
+    135, // Round 7
+    105, // Round 8
+    82,  // Round 9
+    65,  // Round 10
+    52,  // Round 11
+    42   // Round 12+ (Arcade Extreme Speed)
 ];
+
+const MISSION_TEMPLATES = [
+    { id: 'clear_1', label: '1줄 지우기!', kind: 'lines', target: 1, duration: 14, bonus: 400, penalty: 1 },
+    { id: 'clear_2', label: '2줄 지우기!', kind: 'lines', target: 2, duration: 18, bonus: 750, penalty: 1 },
+    { id: 'double_clear', label: '2줄 동시(더블) 클리어!', kind: 'simultaneous', target: 2, duration: 20, bonus: 1100, penalty: 2 },
+    { id: 'hard_drop_4', label: '즉시 하강(DROP) 4회!', kind: 'harddrop', target: 4, duration: 12, bonus: 500, penalty: 1 }
+];
+
+const HAZARD_EVENTS = [
+    { id: 'speed', label: '⚡ HYPER SPEED (2배속!)', color: '#ef4444', duration: 7 },
+    { id: 'blind', label: '🌫️ BLIND NEXT (다음 블록 숨김!)', color: '#8b5cf6', duration: 7 },
+    { id: 'reverse', label: '🔄 REVERSE (좌우 조작 반전!)', color: '#f59e0b', duration: 7 }
+];
+
+function getCellColor(cell) {
+    if (!cell) return null;
+    return typeof cell === 'string' ? cell : (cell.color || '#64748b');
+}
+
+function getCellType(cell) {
+    if (!cell || typeof cell === 'string') return 'normal';
+    return cell.type || 'normal';
+}
 
 function createEmptyGrid() {
     return Array.from({ length: ROWS }, () => Array(COLS).fill(null));
 }
 
-function getRandomPiece() {
+function createGarbageRow(roundNum = 1) {
+    const gapCol = Math.floor(Math.random() * COLS);
+    // From Round 3+, 45% chance a garbage row includes 1 Ice block (takes 2 clears)
+    const iceCol = (roundNum >= 3 && Math.random() < 0.45)
+        ? ((gapCol + 1 + Math.floor(Math.random() * (COLS - 1))) % COLS)
+        : -1;
+    return Array.from({ length: COLS }, (_, c) => {
+        if (c === gapCol) return null;
+        if (c === iceCol) return { color: '#38bdf8', type: 'ice' };
+        return { color: '#64748b', type: 'garbage' };
+    });
+}
+
+function getRandomPiece(curRound = 1) {
     const key = SHAPES[Math.floor(Math.random() * SHAPES.length)];
     const proto = TETROMINOES[key];
+    const shape = proto.shape.map(r => [...r]);
+
+    // Determine optional special cell on this piece (Bomb or Ice)
+    let specialCell = null; // { r, c, type: 'bomb' | 'ice' }
+    const filledCoords = [];
+    for (let r = 0; r < shape.length; r++) {
+        for (let c = 0; c < shape[r].length; c++) {
+            if (shape[r][c]) filledCoords.push({ r, c });
+        }
+    }
+    if (filledCoords.length > 0) {
+        const roll = Math.random();
+        if (roll < 0.13) {
+            const pick = filledCoords[Math.floor(Math.random() * filledCoords.length)];
+            specialCell = { r: pick.r, c: pick.c, type: 'bomb' };
+        } else if (curRound >= 2 && roll < 0.27) {
+            const pick = filledCoords[Math.floor(Math.random() * filledCoords.length)];
+            specialCell = { r: pick.r, c: pick.c, type: 'ice' };
+        }
+    }
+
     return {
         key,
-        shape: proto.shape.map(r => [...r]),
+        shape,
         color: proto.color,
+        specialCell,
         x: Math.floor((COLS - proto.shape[0].length) / 2),
         y: 0
+    };
+}
+
+function rotateSpecialCellCW(specialCell, rowsLen) {
+    if (!specialCell) return null;
+    // Matrix 90 deg CW: (r, c) -> (c, rowsLen - 1 - r)
+    return {
+        r: specialCell.c,
+        c: rowsLen - 1 - specialCell.r,
+        type: specialCell.type
+    };
+}
+
+function pickRandomMission(curRound = 1) {
+    const pool = curRound <= 1
+        ? MISSION_TEMPLATES.filter(m => m.id !== 'double_clear')
+        : MISSION_TEMPLATES;
+    const tpl = pool[Math.floor(Math.random() * pool.length)];
+    return {
+        ...tpl,
+        progress: 0,
+        timeLeft: tpl.duration
     };
 }
 
@@ -116,7 +196,7 @@ export default function TetrisGame({
 }) {
     const [grid, setGrid] = useState(createEmptyGrid);
     const [currentPiece, setCurrentPiece] = useState(null);
-    const [nextPiece, setNextPiece] = useState(() => getRandomPiece());
+    const [nextPiece, setNextPiece] = useState(() => getRandomPiece(1));
     const [score, setScore] = useState(0);
     const [highScore, setHighScore] = useState(() => {
         try {
@@ -134,7 +214,13 @@ export default function TetrisGame({
     const [clearingRows, setClearingRows] = useState([]);
     const [roundUpNotice, setRoundUpNotice] = useState(null);
     const [tetrisFlash, setTetrisFlash] = useState(false);
+    const [actionBanner, setActionBanner] = useState(null); // { text, bg }
     const [isMuted, setIsMuted] = useState(false);
+
+    // Upgraded difficulty states
+    const [activeMission, setActiveMission] = useState(null); // { id, label, kind, target, progress, timeLeft, duration, bonus, penalty }
+    const [activeHazard, setActiveHazard] = useState(null);   // { id, label, color, timeLeft }
+    const [garbageCountdown, setGarbageCountdown] = useState(14);
 
     // Audio elements
     const bgmRef = useRef(null);
@@ -159,16 +245,35 @@ export default function TetrisGame({
     nextPieceRef.current = nextPiece;
     const isGameOverRef = useRef(isGameOver);
     isGameOverRef.current = isGameOver;
+    const isPausedRef = useRef(isPaused);
+    isPausedRef.current = isPaused;
+    const isPracticeRef = useRef(isPracticeMode);
+    isPracticeRef.current = isPracticeMode;
     const roundRef = useRef(round);
     roundRef.current = round;
     const linesRef = useRef(lines);
     linesRef.current = lines;
     const scoreRef = useRef(score);
     scoreRef.current = score;
+    const activeMissionRef = useRef(activeMission);
+    activeMissionRef.current = activeMission;
+    const activeHazardRef = useRef(activeHazard);
+    activeHazardRef.current = activeHazard;
 
     // Lock delay tracking
     const lockTimerRef = useRef(null);
     const lockResetsRef = useRef(0);
+    const missionCooldownRef = useRef(6);
+    const hazardCooldownRef = useRef(20);
+    const bannerTimerRef = useRef(null);
+
+    const flashActionBanner = useCallback((text, bg = 'linear-gradient(90deg, #0ea5e9, #6366f1)', duration = 1600) => {
+        setActionBanner({ text, bg });
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => {
+            setActionBanner(null);
+        }, duration);
+    }, []);
 
     // Initialize Sega BGM and Game Over audio
     useEffect(() => {
@@ -181,11 +286,9 @@ export default function TetrisGame({
         goAudio.volume = isMuted ? 0 : 0.5;
         gameOverAudioRef.current = goAudio;
 
-        // Auto play on mount or user gesture
         const playPromise = bgm.play();
         if (playPromise !== undefined) {
             playPromise.catch(() => {
-                // Browser policy blocked autoplay, will resume on interaction
                 const resumeBgm = () => {
                     if (bgmRef.current && !isGameOverRef.current) {
                         bgmRef.current.play().catch(() => {});
@@ -207,6 +310,7 @@ export default function TetrisGame({
                 gameOverAudioRef.current.pause();
                 gameOverAudioRef.current = null;
             }
+            if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
         };
     }, []);
 
@@ -223,26 +327,29 @@ export default function TetrisGame({
     // Stream participant game progress to Host & Spectator
     const notifyPlayerStream = useCallback((curGrid, curPiece, curScore, curLines, curRound, gameOver, forcePractice = false) => {
         if (!socket || !pin) return;
-        const inPractice = forcePractice || isPracticeMode || hasOfficiallyFinishedRef.current;
+        const inPractice = forcePractice || isPracticeRef.current || hasOfficiallyFinishedRef.current;
 
-        // Render combined 10x20 grid (200 items)
+        // Render combined 10x20 grid (200 CSS color strings for Spectator compatibility)
         const flatCombined = Array(ROWS * COLS).fill(null);
         for (let r = 0; r < ROWS; r++) {
             for (let c = 0; c < COLS; c++) {
                 if (curGrid[r][c]) {
-                    flatCombined[r * COLS + c] = curGrid[r][c];
+                    flatCombined[r * COLS + c] = getCellColor(curGrid[r][c]);
                 }
             }
         }
         if (curPiece) {
-            const { shape, color, x, y } = curPiece;
+            const { shape, color, x, y, specialCell } = curPiece;
             for (let r = 0; r < shape.length; r++) {
                 for (let c = 0; c < shape[r].length; c++) {
                     if (shape[r][c]) {
                         const boardR = y + r;
                         const boardC = x + c;
                         if (boardR >= 0 && boardR < ROWS && boardC >= 0 && boardC < COLS) {
-                            flatCombined[boardR * COLS + boardC] = color;
+                            const isSpec = specialCell && specialCell.r === r && specialCell.c === c;
+                            flatCombined[boardR * COLS + boardC] = isSpec
+                                ? (specialCell.type === 'bomb' ? '#facc15' : '#38bdf8')
+                                : color;
                         }
                     }
                 }
@@ -303,7 +410,26 @@ export default function TetrisGame({
                 }
             });
         }
-    }, [socket, pin, nickname, groupId, isPracticeMode]);
+    }, [socket, pin, nickname, groupId]);
+
+    const triggerGameOver = useCallback((finalGrid) => {
+        setIsGameOver(true);
+        isGameOverRef.current = true;
+        if (lockTimerRef.current) {
+            clearTimeout(lockTimerRef.current);
+            lockTimerRef.current = null;
+        }
+        if (bgmRef.current) bgmRef.current.pause();
+        if (gameOverAudioRef.current && !isMuted) {
+            gameOverAudioRef.current.currentTime = 0;
+            gameOverAudioRef.current.play().catch(() => {});
+        }
+        if (!isPracticeRef.current && !hasOfficiallyFinishedRef.current) {
+            hasOfficiallyFinishedRef.current = true;
+            officialLockedTotalScoreRef.current = officialBaseScoreRef.current + scoreRef.current;
+        }
+        notifyPlayerStream(finalGrid || gridRef.current, null, scoreRef.current, linesRef.current, roundRef.current, true);
+    }, [notifyPlayerStream, isMuted]);
 
     // Check collision
     const checkCollision = (piece, testGrid, offsetX = 0, offsetY = 0) => {
@@ -326,10 +452,86 @@ export default function TetrisGame({
         return false;
     };
 
+    // Push garbage lines from bottom (used by Rising Timer, Mission Fail, and Multiplayer Attack)
+    const addGarbageLines = useCallback((count = 1, bannerText = null) => {
+        if (isGameOverRef.current || count <= 0) return;
+        const curGrid = gridRef.current;
+        // Check if top rows have blocks that will be pushed off the ceiling
+        let toppedOut = false;
+        for (let r = 0; r < Math.min(count, ROWS); r++) {
+            if (curGrid[r].some(cell => cell !== null)) {
+                toppedOut = true;
+                break;
+            }
+        }
+        const garbageRows = Array.from({ length: count }, () => createGarbageRow(roundRef.current));
+        const shifted = [...curGrid.slice(count), ...garbageRows];
+        setGrid(shifted);
+        gridRef.current = shifted;
+
+        // Nudge active piece upward if it now collides with the raised board
+        if (currentPieceRef.current && checkCollision(currentPieceRef.current, shifted, 0, 0)) {
+            let lifted = { ...currentPieceRef.current };
+            while (lifted.y > 0 && checkCollision(lifted, shifted, 0, 0)) {
+                lifted = { ...lifted, y: lifted.y - 1 };
+            }
+            if (checkCollision(lifted, shifted, 0, 0)) {
+                toppedOut = true;
+            } else {
+                setCurrentPiece(lifted);
+                currentPieceRef.current = lifted;
+            }
+        }
+
+        playSound('wrong');
+        if (bannerText) {
+            flashActionBanner(bannerText, 'linear-gradient(90deg, #dc2626, #991b1b)', 1700);
+        }
+
+        if (toppedOut) {
+            triggerGameOver(shifted);
+        } else {
+            notifyPlayerStream(shifted, currentPieceRef.current, scoreRef.current, linesRef.current, roundRef.current, false);
+        }
+    }, [flashActionBanner, triggerGameOver, notifyPlayerStream]);
+
+    // Remove 1 bottom garbage row as a mission success reward
+    const removeBottomGarbageRow = useCallback(() => {
+        const curGrid = gridRef.current;
+        for (let r = ROWS - 1; r >= 0; r--) {
+            if (curGrid[r].some(cell => getCellType(cell) === 'garbage')) {
+                const nextGrid = [Array(COLS).fill(null), ...curGrid.slice(0, r), ...curGrid.slice(r + 1)];
+                setGrid(nextGrid);
+                gridRef.current = nextGrid;
+                return true;
+            }
+        }
+        return false;
+    }, []);
+
+    // Award mission completion
+    const completeActiveMission = useCallback((mission) => {
+        if (!mission) return;
+        const bonus = mission.bonus || 500;
+        const nextScore = scoreRef.current + bonus;
+        scoreRef.current = nextScore;
+        setScore(nextScore);
+        const removedGarbage = removeBottomGarbageRow();
+        playSound('fanfare');
+        flashActionBanner(
+            `🎯 미션 성공! +${bonus}점${removedGarbage ? ' & 방해줄 -1' : ''}`,
+            'linear-gradient(90deg, #16a34a, #059669)',
+            1900
+        );
+        setActiveMission(null);
+        activeMissionRef.current = null;
+        missionCooldownRef.current = 6;
+    }, [removeBottomGarbageRow, flashActionBanner]);
+
     // Spawn new tetromino from nextPiece queue
     const spawnPiece = useCallback(() => {
-        const next = nextPieceRef.current || getRandomPiece();
-        const incoming = getRandomPiece();
+        const next = nextPieceRef.current || getRandomPiece(roundRef.current);
+        const incoming = getRandomPiece(roundRef.current);
         setNextPiece(incoming);
         nextPieceRef.current = incoming;
 
@@ -337,28 +539,13 @@ export default function TetrisGame({
             key: next.key,
             shape: next.shape,
             color: next.color,
+            specialCell: next.specialCell || null,
             x: Math.floor((COLS - next.shape[0].length) / 2),
             y: 0
         };
 
         if (checkCollision(newPiece, gridRef.current)) {
-            // Top out (GAME OVER)
-            setIsGameOver(true);
-            isGameOverRef.current = true;
-
-            if (bgmRef.current) {
-                bgmRef.current.pause();
-            }
-            if (gameOverAudioRef.current && !isMuted) {
-                gameOverAudioRef.current.currentTime = 0;
-                gameOverAudioRef.current.play().catch(() => {});
-            }
-
-            if (!isPracticeMode && !hasOfficiallyFinishedRef.current) {
-                hasOfficiallyFinishedRef.current = true;
-                officialLockedTotalScoreRef.current = officialBaseScoreRef.current + scoreRef.current;
-            }
-            notifyPlayerStream(gridRef.current, null, scoreRef.current, linesRef.current, roundRef.current, true);
+            triggerGameOver(gridRef.current);
             return null;
         }
 
@@ -366,12 +553,13 @@ export default function TetrisGame({
         currentPieceRef.current = newPiece;
         lockResetsRef.current = 0;
         return newPiece;
-    }, [notifyPlayerStream, isPracticeMode, isMuted]);
+    }, [triggerGameOver]);
 
     // Restart Game
     const restartGame = useCallback((isManualRestart = false) => {
         if (isManualRestart || hasOfficiallyFinishedRef.current) {
             setIsPracticeMode(true);
+            isPracticeRef.current = true;
         }
 
         if (lockTimerRef.current) {
@@ -395,9 +583,17 @@ export default function TetrisGame({
         setClearingRows([]);
         setRoundUpNotice(null);
         setTetrisFlash(false);
+        setActionBanner(null);
+        setActiveMission(null);
+        activeMissionRef.current = null;
+        setActiveHazard(null);
+        activeHazardRef.current = null;
+        setGarbageCountdown(14);
+        missionCooldownRef.current = 5;
+        hazardCooldownRef.current = 18;
 
-        const firstPiece = getRandomPiece();
-        const upcoming = getRandomPiece();
+        const firstPiece = getRandomPiece(1);
+        const upcoming = getRandomPiece(1);
         setCurrentPiece(firstPiece);
         currentPieceRef.current = firstPiece;
         setNextPiece(upcoming);
@@ -418,12 +614,97 @@ export default function TetrisGame({
         restartGame();
     }, []);
 
-    // Merge piece and clear rows with Sega scoring formula
+    // Multiplayer Attack Listener (via generic room:message relay)
+    useEffect(() => {
+        if (!socket || !pin) return;
+        const handleRoomMessage = (data) => {
+            if (!data || data.event !== 'tetris:attack') return;
+            if (data.sender && data.sender === socket.id) return;
+            if (isGameOverRef.current || isPausedRef.current || isPracticeRef.current) return;
+            const payload = data.payload || {};
+            const atkLines = Math.max(1, Math.min(3, parseInt(payload.lines || 1, 10)));
+            const attacker = payload.from || '상대방';
+            addGarbageLines(atkLines, `⚔️ ${attacker}의 공격! 방해 줄 +${atkLines}`);
+        };
+        socket.on('room:message', handleRoomMessage);
+        return () => socket.off('room:message', handleRoomMessage);
+    }, [socket, pin, addGarbageLines]);
+
+    // 1-second Master Game Clock: Rising Garbage + Live Missions + Hazard Events
+    useEffect(() => {
+        if (isGameOver || isPaused) return;
+        const tick = setInterval(() => {
+            if (isGameOverRef.current || isPausedRef.current) return;
+            const curRound = roundRef.current;
+
+            // 1. Rising Garbage Timer (active from Round 2+)
+            if (curRound >= 2) {
+                setGarbageCountdown(prev => {
+                    if (prev <= 1) {
+                        addGarbageLines(1, '🧱 방해 줄 상승! (+1줄)');
+                        return Math.max(7, 16 - curRound);
+                    }
+                    return prev - 1;
+                });
+            }
+
+            // 2. Live Timed Mission Ticker
+            if (activeMissionRef.current) {
+                const nextTime = activeMissionRef.current.timeLeft - 1;
+                if (nextTime <= 0) {
+                    const failed = activeMissionRef.current;
+                    setActiveMission(null);
+                    activeMissionRef.current = null;
+                    missionCooldownRef.current = 7;
+                    addGarbageLines(failed.penalty || 1, `💥 미션 실패! 방해 줄 +${failed.penalty || 1}`);
+                } else {
+                    const updated = { ...activeMissionRef.current, timeLeft: nextTime };
+                    setActiveMission(updated);
+                    activeMissionRef.current = updated;
+                }
+            } else {
+                missionCooldownRef.current -= 1;
+                if (missionCooldownRef.current <= 0) {
+                    const m = pickRandomMission(curRound);
+                    setActiveMission(m);
+                    activeMissionRef.current = m;
+                    playSound('reveal');
+                }
+            }
+
+            // 3. 7-second Hazard Events (active from Round 2+)
+            if (activeHazardRef.current) {
+                const nextHTime = activeHazardRef.current.timeLeft - 1;
+                if (nextHTime <= 0) {
+                    setActiveHazard(null);
+                    activeHazardRef.current = null;
+                    hazardCooldownRef.current = Math.max(14, 24 - curRound);
+                } else {
+                    const updatedH = { ...activeHazardRef.current, timeLeft: nextHTime };
+                    setActiveHazard(updatedH);
+                    activeHazardRef.current = updatedH;
+                }
+            } else if (curRound >= 2) {
+                hazardCooldownRef.current -= 1;
+                if (hazardCooldownRef.current <= 0) {
+                    const ev = HAZARD_EVENTS[Math.floor(Math.random() * HAZARD_EVENTS.length)];
+                    const started = { ...ev, timeLeft: ev.duration };
+                    setActiveHazard(started);
+                    activeHazardRef.current = started;
+                    flashActionBanner(ev.label, `linear-gradient(90deg, ${ev.color}, #1e293b)`, 1800);
+                    playSound('reveal');
+                }
+            }
+        }, 1000);
+        return () => clearInterval(tick);
+    }, [isGameOver, isPaused, addGarbageLines, flashActionBanner]);
+
+    // Merge piece and clear rows with Ice, Bomb, Mission, and PvP Attack logic
     const lockPieceAndClearRows = useCallback((pieceToLock) => {
         if (!pieceToLock) return;
         const currentGrid = gridRef.current;
         const newGrid = currentGrid.map(row => [...row]);
-        const { shape, color, x, y } = pieceToLock;
+        const { shape, color, x, y, specialCell } = pieceToLock;
 
         for (let r = 0; r < shape.length; r++) {
             for (let c = 0; c < shape[r].length; c++) {
@@ -431,7 +712,14 @@ export default function TetrisGame({
                     const boardR = y + r;
                     const boardC = x + c;
                     if (boardR >= 0 && boardR < ROWS && boardC >= 0 && boardC < COLS) {
-                        newGrid[boardR][boardC] = color;
+                        const isSpec = specialCell && specialCell.r === r && specialCell.c === c;
+                        if (isSpec) {
+                            newGrid[boardR][boardC] = specialCell.type === 'bomb'
+                                ? { color: '#facc15', type: 'bomb' }
+                                : { color: '#38bdf8', type: 'ice' };
+                        } else {
+                            newGrid[boardR][boardC] = color;
+                        }
                     }
                 }
             }
@@ -446,36 +734,83 @@ export default function TetrisGame({
         }
 
         if (fullRowIndices.length > 0) {
-            // Flash rows before clearing
+            // Separate rows with intact Ice blocks (cracks instead of vanishing) vs actually cleared rows
+            const crackedIceRows = [];
+            const clearedRowIndices = [];
+            const bombCoords = [];
+
+            fullRowIndices.forEach(rIdx => {
+                const hasIntactIce = newGrid[rIdx].some(cell => getCellType(cell) === 'ice');
+                if (hasIntactIce) {
+                    crackedIceRows.push(rIdx);
+                } else {
+                    clearedRowIndices.push(rIdx);
+                    newGrid[rIdx].forEach((cell, cIdx) => {
+                        if (getCellType(cell) === 'bomb') {
+                            bombCoords.push({ r: rIdx, c: cIdx });
+                        }
+                    });
+                }
+            });
+
+            // Flash all full rows briefly
             setClearingRows(fullRowIndices);
-            if (fullRowIndices.length >= 4) {
+            if (clearedRowIndices.length >= 4) {
                 setTetrisFlash(true);
                 setTimeout(() => setTetrisFlash(false), 900);
             }
 
-            playSound(fullRowIndices.length >= 4 ? 'fanfare' : 'correct');
+            playSound(clearedRowIndices.length >= 4 || bombCoords.length > 0 ? 'fanfare' : 'correct');
 
             setTimeout(() => {
-                const remainingRows = newGrid.filter((_, idx) => !fullRowIndices.includes(idx));
-                const emptyRows = Array.from({ length: fullRowIndices.length }, () => Array(COLS).fill(null));
+                // Crack intact ice cells in crackedIceRows (they stay until cleared a 2nd time)
+                crackedIceRows.forEach(rIdx => {
+                    for (let c = 0; c < COLS; c++) {
+                        if (getCellType(newGrid[rIdx][c]) === 'ice') {
+                            newGrid[rIdx][c] = { color: '#7dd3fc', type: 'ice_cracked' };
+                        }
+                    }
+                });
+
+                // Detonate 3x3 around any Bomb blocks in cleared rows
+                let bombBonus = 0;
+                if (bombCoords.length > 0) {
+                    bombBonus = bombCoords.length * 300;
+                    bombCoords.forEach(({ r, c }) => {
+                        for (let dr = -1; dr <= 1; dr++) {
+                            for (let dc = -1; dc <= 1; dc++) {
+                                const nr = r + dr;
+                                const nc = c + dc;
+                                if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) {
+                                    newGrid[nr][nc] = null;
+                                }
+                            }
+                        }
+                    });
+                    flashActionBanner(`💣 BOOM! 3×3 폭발 +${bombBonus}점`, 'linear-gradient(90deg, #f59e0b, #dc2626)', 1500);
+                } else if (crackedIceRows.length > 0 && clearedRowIndices.length === 0) {
+                    flashActionBanner('❄️ 얼음 블록에 금이 갔습니다! (1번 더 제거)', 'linear-gradient(90deg, #0284c7, #0369a1)', 1400);
+                }
+
+                const remainingRows = newGrid.filter((_, idx) => !clearedRowIndices.includes(idx));
+                const emptyRows = Array.from({ length: clearedRowIndices.length }, () => Array(COLS).fill(null));
                 const updatedGrid = [...emptyRows, ...remainingRows];
 
                 const curRound = roundRef.current;
-                let addedScore = 0;
-                const clearedCount = fullRowIndices.length;
+                const clearedCount = clearedRowIndices.length;
+                let addedScore = bombBonus + (crackedIceRows.length * 150);
 
                 // Authentic Sega Arcade Scoring: 100 / 400 / 900 / 2000 * Round
-                if (clearedCount === 1) addedScore = 100 * curRound;
-                else if (clearedCount === 2) addedScore = 400 * curRound;
-                else if (clearedCount === 3) addedScore = 900 * curRound;
-                else if (clearedCount >= 4) addedScore = 2000 * curRound;
+                if (clearedCount === 1) addedScore += 100 * curRound;
+                else if (clearedCount === 2) addedScore += 400 * curRound;
+                else if (clearedCount === 3) addedScore += 900 * curRound;
+                else if (clearedCount >= 4) addedScore += 2000 * curRound;
 
                 const nextScore = scoreRef.current + addedScore;
                 const nextLines = linesRef.current + clearedCount;
                 scoreRef.current = nextScore;
                 linesRef.current = nextLines;
 
-                // High score update
                 if (nextScore > highScore) {
                     setHighScore(nextScore);
                     try {
@@ -483,29 +818,65 @@ export default function TetrisGame({
                     } catch (e) {}
                 }
 
-                // Escalating difficulty: Round advances every 4 lines
-                setLinesInRound(prevLinesInRound => {
-                    const totalInRound = prevLinesInRound + clearedCount;
-                    if (totalInRound >= 4) {
-                        const newRound = curRound + 1;
-                        setRound(newRound);
-                        roundRef.current = newRound;
-                        setRoundUpNotice(`ROUND ${newRound < 10 ? '0' + newRound : newRound} - SPEED UP!`);
-                        playSound('reveal');
-                        setTimeout(() => setRoundUpNotice(null), 1800);
-                        return totalInRound % 4;
+                // Reward active play: delay rising garbage countdown by +3s per clear
+                if (clearedCount > 0) {
+                    const maxCap = Math.max(7, 16 - curRound);
+                    setGarbageCountdown(prev => Math.min(maxCap, prev + 3));
+                }
+
+                // Multiplayer PvP attack on 2+ lines cleared!
+                if (clearedCount >= 2 && socket && pin && !isPracticeRef.current) {
+                    const atkLines = clearedCount >= 4 ? 3 : (clearedCount === 3 ? 2 : 1);
+                    socket.emit('room:message', {
+                        pin,
+                        event: 'tetris:attack',
+                        payload: { from: nickname, lines: atkLines }
+                    });
+                    flashActionBanner(`⚔️ 전체 공격! 방해 줄 +${atkLines} 전송!`, 'linear-gradient(90deg, #7c3aed, #db2777)', 1500);
+                }
+
+                // Check active mission progress
+                const m = activeMissionRef.current;
+                if (m && clearedCount > 0) {
+                    if (m.kind === 'lines') {
+                        const newProg = m.progress + clearedCount;
+                        if (newProg >= m.target) {
+                            completeActiveMission(m);
+                        } else {
+                            const updatedM = { ...m, progress: newProg };
+                            setActiveMission(updatedM);
+                            activeMissionRef.current = updatedM;
+                        }
+                    } else if (m.kind === 'simultaneous' && clearedCount >= m.target) {
+                        completeActiveMission(m);
                     }
-                    return totalInRound;
-                });
+                }
+
+                // Escalating difficulty: Round advances every 4 lines
+                if (clearedCount > 0) {
+                    setLinesInRound(prevLinesInRound => {
+                        const totalInRound = prevLinesInRound + clearedCount;
+                        if (totalInRound >= 4) {
+                            const newRound = curRound + 1;
+                            setRound(newRound);
+                            roundRef.current = newRound;
+                            setRoundUpNotice(`ROUND ${newRound < 10 ? '0' + newRound : newRound} - SPEED UP!`);
+                            playSound('reveal');
+                            setTimeout(() => setRoundUpNotice(null), 1800);
+                            return totalInRound % 4;
+                        }
+                        return totalInRound;
+                    });
+                }
 
                 setGrid(updatedGrid);
                 gridRef.current = updatedGrid;
-                setScore(nextScore);
+                setScore(scoreRef.current);
                 setLines(nextLines);
                 setClearingRows([]);
 
                 const spawned = spawnPiece();
-                notifyPlayerStream(updatedGrid, spawned, nextScore, nextLines, roundRef.current, isGameOverRef.current);
+                notifyPlayerStream(updatedGrid, spawned, scoreRef.current, nextLines, roundRef.current, isGameOverRef.current);
             }, 200);
         } else {
             // No lines cleared, place and spawn immediately
@@ -515,7 +886,7 @@ export default function TetrisGame({
             const spawned = spawnPiece();
             notifyPlayerStream(newGrid, spawned, scoreRef.current, linesRef.current, roundRef.current, isGameOverRef.current);
         }
-    }, [spawnPiece, notifyPlayerStream, highScore]);
+    }, [spawnPiece, notifyPlayerStream, highScore, socket, pin, nickname, flashActionBanner, completeActiveMission]);
 
     // Move Piece Down (Tick with Lock Delay)
     const moveDown = useCallback((isManual = false) => {
@@ -523,20 +894,15 @@ export default function TetrisGame({
 
         const piece = currentPieceRef.current;
         if (!checkCollision(piece, gridRef.current, 0, 1)) {
-            // Able to drop 1 row
             if (lockTimerRef.current) {
                 clearTimeout(lockTimerRef.current);
                 lockTimerRef.current = null;
             }
-            const moved = {
-                ...piece,
-                y: piece.y + 1
-            };
+            const moved = { ...piece, y: piece.y + 1 };
             setCurrentPiece(moved);
             currentPieceRef.current = moved;
 
             if (isManual) {
-                // Soft drop +1 score bonus
                 const updatedScore = scoreRef.current + 1;
                 setScore(updatedScore);
                 scoreRef.current = updatedScore;
@@ -544,22 +910,24 @@ export default function TetrisGame({
 
             notifyPlayerStream(gridRef.current, moved, scoreRef.current, linesRef.current, roundRef.current, false);
         } else {
-            // On ground: Lock Delay (450ms)
             if (!lockTimerRef.current) {
                 lockTimerRef.current = setTimeout(() => {
                     lockTimerRef.current = null;
                     if (currentPieceRef.current && checkCollision(currentPieceRef.current, gridRef.current, 0, 1)) {
                         lockPieceAndClearRows(currentPieceRef.current);
                     }
-                }, 450);
+                }, 420);
             }
         }
     }, [lockPieceAndClearRows, notifyPlayerStream]);
 
-    // Move Left / Right
+    // Move Left / Right (supports Reverse Controls hazard!)
     const moveHorizontal = useCallback((dir) => {
         if (!currentPieceRef.current || isGameOverRef.current) return;
-        const offset = dir === 'left' ? -1 : 1;
+        const isReversed = activeHazardRef.current && activeHazardRef.current.id === 'reverse';
+        const effectiveDir = isReversed ? (dir === 'left' ? 'right' : 'left') : dir;
+        const offset = effectiveDir === 'left' ? -1 : 1;
+
         if (!checkCollision(currentPieceRef.current, gridRef.current, offset, 0)) {
             const moved = {
                 ...currentPieceRef.current,
@@ -569,7 +937,6 @@ export default function TetrisGame({
             currentPieceRef.current = moved;
             playSound('submit');
 
-            // Reset lock delay on movement if on ground (up to 8 times)
             if (lockTimerRef.current && lockResetsRef.current < 8) {
                 lockResetsRef.current++;
                 clearTimeout(lockTimerRef.current);
@@ -578,27 +945,27 @@ export default function TetrisGame({
                     if (currentPieceRef.current && checkCollision(currentPieceRef.current, gridRef.current, 0, 1)) {
                         lockPieceAndClearRows(currentPieceRef.current);
                     }
-                }, 450);
+                }, 420);
             }
 
             notifyPlayerStream(gridRef.current, moved, scoreRef.current, linesRef.current, roundRef.current, false);
         }
     }, [lockPieceAndClearRows, notifyPlayerStream]);
 
-    // Rotate Piece (Sega Rotation System with Wall Kicks)
+    // Rotate Piece (Sega Rotation System with Wall Kicks + Special Cell rotation)
     const rotatePiece = useCallback(() => {
         if (!currentPieceRef.current || isGameOverRef.current) return;
         const piece = currentPieceRef.current;
         const { shape } = piece;
 
-        // 90 deg clockwise matrix rotation
         const rotated = shape[0].map((_, index) => shape.map(row => row[index]).reverse());
+        const rotatedSpecial = rotateSpecialCellCW(piece.specialCell, shape.length);
         const candidate = {
             ...piece,
-            shape: rotated
+            shape: rotated,
+            specialCell: rotatedSpecial
         };
 
-        // Check normal placement or wall kicks
         let finalPiece = null;
         if (!checkCollision(candidate, gridRef.current, 0, 0)) {
             finalPiece = candidate;
@@ -617,7 +984,6 @@ export default function TetrisGame({
             currentPieceRef.current = finalPiece;
             playSound('submit');
 
-            // Reset lock delay on rotation (up to 8 times)
             if (lockTimerRef.current && lockResetsRef.current < 8) {
                 lockResetsRef.current++;
                 clearTimeout(lockTimerRef.current);
@@ -626,14 +992,14 @@ export default function TetrisGame({
                     if (currentPieceRef.current && checkCollision(currentPieceRef.current, gridRef.current, 0, 1)) {
                         lockPieceAndClearRows(currentPieceRef.current);
                     }
-                }, 450);
+                }, 420);
             }
 
             notifyPlayerStream(gridRef.current, finalPiece, scoreRef.current, linesRef.current, roundRef.current, false);
         }
     }, [lockPieceAndClearRows, notifyPlayerStream]);
 
-    // Hard Drop
+    // Hard Drop (also counts toward Hard Drop mission!)
     const hardDrop = useCallback(() => {
         if (!currentPieceRef.current || isGameOverRef.current) return;
         if (lockTimerRef.current) {
@@ -651,25 +1017,39 @@ export default function TetrisGame({
             y: currentPieceRef.current.y + dropY
         };
 
-        // Hard drop bonus score: +2 per row
         const bonusScore = dropY * 2;
         const updatedScore = scoreRef.current + bonusScore;
         setScore(updatedScore);
         scoreRef.current = updatedScore;
 
+        // Track Hard Drop mission
+        const m = activeMissionRef.current;
+        if (m && m.kind === 'harddrop') {
+            const newProg = m.progress + 1;
+            if (newProg >= m.target) {
+                completeActiveMission(m);
+            } else {
+                const updatedM = { ...m, progress: newProg };
+                setActiveMission(updatedM);
+                activeMissionRef.current = updatedM;
+            }
+        }
+
         playSound('reveal');
         lockPieceAndClearRows(droppedPiece);
-    }, [lockPieceAndClearRows]);
+    }, [lockPieceAndClearRows, completeActiveMission]);
 
-    // Fall Gravity Interval based on escalating Round speed
+    // Fall Gravity Interval (doubles speed during HYPER SPEED hazard!)
+    const isHyperSpeed = activeHazard && activeHazard.id === 'speed';
     useEffect(() => {
         if (isGameOver || isPaused) return;
-        const currentSpeed = FALL_SPEEDS[Math.min(round - 1, FALL_SPEEDS.length - 1)];
+        const baseSpeed = FALL_SPEEDS[Math.min(round - 1, FALL_SPEEDS.length - 1)];
+        const currentSpeed = isHyperSpeed ? Math.max(38, Math.floor(baseSpeed * 0.5)) : baseSpeed;
         const interval = setInterval(() => {
             moveDown(false);
         }, currentSpeed);
         return () => clearInterval(interval);
-    }, [isGameOver, isPaused, round, moveDown]);
+    }, [isGameOver, isPaused, round, isHyperSpeed, moveDown]);
 
     // Keyboard Controls
     useEffect(() => {
@@ -700,23 +1080,27 @@ export default function TetrisGame({
     // Construct Display Grid
     const displayGrid = grid.map(row => [...row]);
     if (currentPiece) {
-        const { shape, color, x, y } = currentPiece;
+        const { shape, color, x, y, specialCell } = currentPiece;
         for (let r = 0; r < shape.length; r++) {
             for (let c = 0; c < shape[r].length; c++) {
                 if (shape[r][c]) {
                     const boardR = y + r;
                     const boardC = x + c;
                     if (boardR >= 0 && boardR < ROWS && boardC >= 0 && boardC < COLS) {
-                        displayGrid[boardR][boardC] = color;
+                        const isSpec = specialCell && specialCell.r === r && specialCell.c === c;
+                        displayGrid[boardR][boardC] = isSpec
+                            ? { color: specialCell.type === 'bomb' ? '#facc15' : '#38bdf8', type: specialCell.type }
+                            : color;
                     }
                 }
             }
         }
     }
 
-    // Helper: format arcade numbers with leading zeroes
     const formatScore = (n) => String(n).padStart(6, '0');
     const formatNumber = (n, len = 3) => String(n).padStart(len, '0');
+    const isBlindNext = activeHazard && activeHazard.id === 'blind';
+    const isReverseControls = activeHazard && activeHazard.id === 'reverse';
 
     return (
         <div style={{
@@ -752,13 +1136,16 @@ export default function TetrisGame({
             {/* SEGA 1988 ARCADE CABINET CONTAINER */}
             <div style={{
                 background: '#0a0d14',
-                border: '4px solid #334155',
+                border: `4px solid ${activeHazard ? activeHazard.color : '#334155'}`,
                 borderRadius: '16px',
                 padding: '12px 14px',
-                boxShadow: '0 12px 36px rgba(0,0,0,0.7), inset 0 0 20px rgba(0,0,0,0.8)',
+                boxShadow: activeHazard
+                    ? `0 12px 36px rgba(0,0,0,0.7), 0 0 18px ${activeHazard.color}66`
+                    : '0 12px 36px rgba(0,0,0,0.7), inset 0 0 20px rgba(0,0,0,0.8)',
                 width: '100%',
                 boxSizing: 'border-box',
-                position: 'relative'
+                position: 'relative',
+                transition: 'border-color 0.25s ease'
             }}>
                 {/* ARCADE MARQUEE / HEADER */}
                 <div style={{
@@ -767,7 +1154,7 @@ export default function TetrisGame({
                     alignItems: 'center',
                     borderBottom: '2px solid #1e293b',
                     paddingBottom: '8px',
-                    marginBottom: '10px'
+                    marginBottom: '8px'
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{
@@ -782,19 +1169,19 @@ export default function TetrisGame({
                             TETRIS
                         </span>
                         <span style={{
-                            fontSize: '0.65rem',
-                            color: '#94a3b8',
-                            border: '1px solid #475569',
-                            padding: '1px 5px',
+                            fontSize: '0.62rem',
+                            color: '#facc15',
+                            border: '1px solid #ca8a04',
+                            background: 'rgba(202, 138, 4, 0.15)',
+                            padding: '1px 6px',
                             borderRadius: '4px',
-                            fontWeight: 'bold',
-                            letterSpacing: '1px'
+                            fontWeight: '900',
+                            letterSpacing: '0.5px'
                         }}>
-                            SEGA 1988
+                            MISSION DX
                         </span>
                     </div>
 
-                    {/* Audio Mute/Unmute Button */}
                     <button
                         onClick={() => setIsMuted(prev => !prev)}
                         style={{
@@ -826,28 +1213,24 @@ export default function TetrisGame({
                     padding: '8px 10px',
                     borderRadius: '10px',
                     border: '1.5px solid #1e293b',
-                    marginBottom: '10px',
+                    marginBottom: '8px',
                     alignItems: 'center'
                 }}>
-                    {/* 1UP SCORE */}
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ color: '#38bdf8', fontSize: '0.62rem', fontWeight: '900', letterSpacing: '1px' }}>1UP SCORE</div>
                         <div style={{ color: '#ffffff', fontSize: '0.95rem', fontWeight: '900', letterSpacing: '1px' }}>{formatScore(score)}</div>
                     </div>
 
-                    {/* HI-SCORE */}
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ color: '#f87171', fontSize: '0.62rem', fontWeight: '900', letterSpacing: '1px' }}>HI-SCORE</div>
                         <div style={{ color: '#fca5a5', fontSize: '0.95rem', fontWeight: '900', letterSpacing: '1px' }}>{formatScore(highScore)}</div>
                     </div>
 
-                    {/* ROUND (LEVEL) */}
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ color: '#fbbf24', fontSize: '0.62rem', fontWeight: '900', letterSpacing: '1px' }}>ROUND</div>
                         <div style={{ color: '#fef08a', fontSize: '1rem', fontWeight: '900', letterSpacing: '1px' }}>{round < 10 ? '0' + round : round}</div>
                     </div>
 
-                    {/* LINES */}
                     <div style={{ textAlign: 'center' }}>
                         <div style={{ color: '#4ade80', fontSize: '0.62rem', fontWeight: '900', letterSpacing: '1px' }}>LINES</div>
                         <div style={{ color: '#bbf7d0', fontSize: '0.95rem', fontWeight: '900', letterSpacing: '1px' }}>{formatNumber(lines)}</div>
@@ -860,34 +1243,132 @@ export default function TetrisGame({
                         alignItems: 'center',
                         justifyContent: 'center',
                         background: '#0d1322',
-                        border: '2px solid #334155',
+                        border: `2px solid ${isBlindNext ? '#8b5cf6' : '#334155'}`,
                         borderRadius: '6px',
                         padding: '4px 6px',
                         minWidth: '48px',
                         minHeight: '44px'
                     }}>
                         <div style={{ color: '#facc15', fontSize: '0.58rem', fontWeight: '900', marginBottom: '2px' }}>NEXT</div>
+                        {isBlindNext ? (
+                            <div style={{ color: '#c4b5fd', fontSize: '1.1rem', fontWeight: '900' }}>❓</div>
+                        ) : (
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: `repeat(${nextPiece ? nextPiece.shape[0].length : 4}, 7px)`,
+                                gap: '1px'
+                            }}>
+                                {nextPiece && nextPiece.shape.map((row, rI) =>
+                                    row.map((cell, cI) => {
+                                        const isSpec = nextPiece.specialCell && nextPiece.specialCell.r === rI && nextPiece.specialCell.c === cI;
+                                        const bgColor = !cell
+                                            ? 'transparent'
+                                            : (isSpec ? (nextPiece.specialCell.type === 'bomb' ? '#facc15' : '#38bdf8') : nextPiece.color);
+                                        return (
+                                            <div
+                                                key={`next-${rI}-${cI}`}
+                                                style={{
+                                                    width: '7px',
+                                                    height: '7px',
+                                                    background: bgColor,
+                                                    border: cell ? '1px solid rgba(255,255,255,0.4)' : 'none',
+                                                    borderRadius: '1px'
+                                                }}
+                                            />
+                                        );
+                                    })
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* LIVE MISSION & HAZARD / GARBAGE STATUS BAR */}
+                <div style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    marginBottom: '8px',
+                    fontFamily: "'Noto Sans KR', sans-serif"
+                }}>
+                    {activeMission ? (
                         <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: `repeat(${nextPiece ? nextPiece.shape[0].length : 4}, 7px)`,
-                            gap: '1px'
+                            background: 'linear-gradient(90deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95))',
+                            border: `1.5px solid ${activeMission.timeLeft <= 4 ? '#ef4444' : '#f59e0b'}`,
+                            borderRadius: '8px',
+                            padding: '5px 9px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '6px'
                         }}>
-                            {nextPiece && nextPiece.shape.map((row, rI) =>
-                                row.map((cell, cI) => (
-                                    <div
-                                        key={`next-${rI}-${cI}`}
-                                        style={{
-                                            width: '7px',
-                                            height: '7px',
-                                            background: cell ? nextPiece.color : 'transparent',
-                                            border: cell ? '1px solid rgba(255,255,255,0.4)' : 'none',
-                                            borderRadius: '1px'
-                                        }}
-                                    />
-                                ))
+                            <span style={{ color: '#fef08a', fontSize: '0.76rem', fontWeight: '800' }}>
+                                🎯 미션: {activeMission.label}
+                                {activeMission.kind !== 'simultaneous' && ` (${activeMission.progress}/${activeMission.target})`}
+                            </span>
+                            <span style={{
+                                color: activeMission.timeLeft <= 4 ? '#fca5a5' : '#38bdf8',
+                                fontSize: '0.76rem',
+                                fontWeight: '900',
+                                whiteSpace: 'nowrap'
+                            }}>
+                                ⏱ {activeMission.timeLeft}초
+                            </span>
+                        </div>
+                    ) : (
+                        <div style={{
+                            background: '#0d1322',
+                            border: '1px solid #1e293b',
+                            borderRadius: '8px',
+                            padding: '4px 9px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            fontSize: '0.72rem',
+                            color: '#94a3b8'
+                        }}>
+                            <span>💣폭탄: 3×3폭발 · ❄️얼음: 2회제거 · 2줄+: 공격</span>
+                            {round >= 2 && (
+                                <span style={{ color: garbageCountdown <= 3 ? '#f87171' : '#fbbf24', fontWeight: '800', whiteSpace: 'nowrap' }}>
+                                    🧱방해 {garbageCountdown}s
+                                </span>
                             )}
                         </div>
-                    </div>
+                    )}
+
+                    {(activeHazard || (activeMission && round >= 2)) && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', fontSize: '0.72rem' }}>
+                            {activeHazard ? (
+                                <div style={{
+                                    flex: 1,
+                                    background: `${activeHazard.color}22`,
+                                    border: `1px solid ${activeHazard.color}`,
+                                    borderRadius: '6px',
+                                    padding: '3px 8px',
+                                    color: '#ffffff',
+                                    fontWeight: '800',
+                                    display: 'flex',
+                                    justifyContent: 'space-between'
+                                }}>
+                                    <span>{activeHazard.label}</span>
+                                    <span>{activeHazard.timeLeft}s</span>
+                                </div>
+                            ) : <div />}
+                            {activeMission && round >= 2 && (
+                                <span style={{
+                                    background: '#1e293b',
+                                    border: `1px solid ${garbageCountdown <= 3 ? '#ef4444' : '#475569'}`,
+                                    borderRadius: '6px',
+                                    padding: '3px 7px',
+                                    color: garbageCountdown <= 3 ? '#fca5a5' : '#fbbf24',
+                                    fontWeight: '800',
+                                    whiteSpace: 'nowrap'
+                                }}>
+                                    🧱 방해줄 {garbageCountdown}s
+                                </span>
+                            )}
+                        </div>
+                    )}
                 </div>
 
                 {/* PLAYFIELD WITH AUTHENTIC SEGA STONE CABINET BORDER */}
@@ -924,8 +1405,14 @@ export default function TetrisGame({
                     }}>
                         {displayGrid.flatMap((row, rIdx) => {
                             const isRowClearing = clearingRows.includes(rIdx);
-                            return row.map((cellColor, cIdx) => {
+                            return row.map((cell, cIdx) => {
+                                const cellColor = getCellColor(cell);
+                                const cellType = getCellType(cell);
                                 const isFilled = !!cellColor;
+                                const cellIcon = cellType === 'bomb'
+                                    ? '💣'
+                                    : (cellType === 'ice' ? '❄️' : (cellType === 'ice_cracked' ? '⚡' : ''));
+
                                 return (
                                     <div
                                         key={`${rIdx}-${cIdx}`}
@@ -934,19 +1421,50 @@ export default function TetrisGame({
                                             background: isRowClearing
                                                 ? '#ffffff'
                                                 : (isFilled ? cellColor : 'rgba(255, 255, 255, 0.02)'),
-                                            borderTop: isFilled ? '2.5px solid rgba(255, 255, 255, 0.75)' : 'none',
-                                            borderLeft: isFilled ? '2.5px solid rgba(255, 255, 255, 0.45)' : 'none',
-                                            borderRight: isFilled ? '2.5px solid rgba(0, 0, 0, 0.65)' : 'none',
-                                            borderBottom: isFilled ? '2.5px solid rgba(0, 0, 0, 0.85)' : 'none',
-                                            boxShadow: isFilled
-                                                ? 'inset 1px 1px 1px rgba(255,255,255,0.4), inset -1px -1px 2px rgba(0,0,0,0.6)'
-                                                : 'none',
-                                            transition: isRowClearing ? 'background 0.08s ease' : 'none'
+                                            borderTop: isFilled ? '2px solid rgba(255, 255, 255, 0.75)' : 'none',
+                                            borderLeft: isFilled ? '2px solid rgba(255, 255, 255, 0.45)' : 'none',
+                                            borderRight: isFilled ? '2px solid rgba(0, 0, 0, 0.65)' : 'none',
+                                            borderBottom: isFilled ? '2px solid rgba(0, 0, 0, 0.85)' : 'none',
+                                            boxShadow: cellType === 'bomb'
+                                                ? '0 0 6px #facc15'
+                                                : (cellType === 'ice' ? 'inset 0 0 4px #e0f2fe' : (isFilled ? 'inset 1px 1px 1px rgba(255,255,255,0.4), inset -1px -1px 2px rgba(0,0,0,0.6)' : 'none')),
+                                            transition: isRowClearing ? 'background 0.08s ease' : 'none',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            fontSize: isHost ? '9px' : '8px',
+                                            lineHeight: 1,
+                                            overflow: 'hidden'
                                         }}
-                                    />
+                                    >
+                                        {!isRowClearing && cellIcon}
+                                    </div>
                                 );
                             });
                         })}
+
+                        {/* ACTION / MISSION / ATTACK / HAZARD FLASH BANNER */}
+                        {actionBanner && !isGameOver && (
+                            <div style={{
+                                position: 'absolute',
+                                top: '16%',
+                                left: 0,
+                                right: 0,
+                                background: actionBanner.bg,
+                                color: '#ffffff',
+                                textAlign: 'center',
+                                padding: '6px 4px',
+                                fontWeight: '900',
+                                fontSize: '0.74rem',
+                                fontFamily: "'Noto Sans KR', sans-serif",
+                                borderTop: '1.5px solid rgba(255,255,255,0.85)',
+                                borderBottom: '1.5px solid rgba(255,255,255,0.85)',
+                                boxShadow: '0 4px 16px rgba(0,0,0,0.65)',
+                                zIndex: 13
+                            }}>
+                                {actionBanner.text}
+                            </div>
+                        )}
 
                         {/* ROUND UP / STAGE SPEED UP FLASH BANNER */}
                         {roundUpNotice && (
@@ -965,8 +1483,7 @@ export default function TetrisGame({
                                 borderTop: '2px solid #fef08a',
                                 borderBottom: '2px solid #fef08a',
                                 boxShadow: '0 0 20px rgba(245, 158, 11, 0.8)',
-                                zIndex: 10,
-                                animation: 'pulse 0.3s infinite alternate'
+                                zIndex: 10
                             }}>
                                 ⚡ {roundUpNotice} ⚡
                             </div>
@@ -1074,7 +1591,7 @@ export default function TetrisGame({
                     borderTop: '1px solid #1e293b',
                     paddingTop: '6px'
                 }}>
-                    © 1988 SEGA ENTERPRISES, LTD.
+                    © 1988 SEGA ENTERPRISES, LTD. · MISSION DX
                 </div>
             </div>
 
@@ -1087,7 +1604,6 @@ export default function TetrisGame({
                 maxWidth: '340px',
                 marginTop: '4px'
             }}>
-                {/* Upper Row: Left, Rotate, Right */}
                 <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                     <button
                         onClick={() => moveHorizontal('left')}
@@ -1096,8 +1612,10 @@ export default function TetrisGame({
                             flex: 1,
                             padding: '14px 0',
                             borderRadius: '12px',
-                            background: 'linear-gradient(180deg, #334155 0%, #1e293b 100%)',
-                            border: '2px solid #475569',
+                            background: isReverseControls
+                                ? 'linear-gradient(180deg, #d97706 0%, #92400e 100%)'
+                                : 'linear-gradient(180deg, #334155 0%, #1e293b 100%)',
+                            border: `2px solid ${isReverseControls ? '#fbbf24' : '#475569'}`,
                             color: '#e2e8f0',
                             fontSize: '1.25rem',
                             fontWeight: 'bold',
@@ -1105,7 +1623,7 @@ export default function TetrisGame({
                             boxShadow: '0 4px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.2)'
                         }}
                     >
-                        ◀
+                        {isReverseControls ? '◀🔄' : '◀'}
                     </button>
                     <button
                         onClick={rotatePiece}
@@ -1133,8 +1651,10 @@ export default function TetrisGame({
                             flex: 1,
                             padding: '14px 0',
                             borderRadius: '12px',
-                            background: 'linear-gradient(180deg, #334155 0%, #1e293b 100%)',
-                            border: '2px solid #475569',
+                            background: isReverseControls
+                                ? 'linear-gradient(180deg, #d97706 0%, #92400e 100%)'
+                                : 'linear-gradient(180deg, #334155 0%, #1e293b 100%)',
+                            border: `2px solid ${isReverseControls ? '#fbbf24' : '#475569'}`,
                             color: '#e2e8f0',
                             fontSize: '1.25rem',
                             fontWeight: 'bold',
@@ -1142,11 +1662,10 @@ export default function TetrisGame({
                             boxShadow: '0 4px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.2)'
                         }}
                     >
-                        ▶
+                        {isReverseControls ? '🔄▶' : '▶'}
                     </button>
                 </div>
 
-                {/* Lower Row: Soft Drop, Hard Drop */}
                 <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                     <button
                         onClick={() => moveDown(true)}
