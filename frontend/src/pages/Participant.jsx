@@ -18,7 +18,10 @@ import TetrisGame from '../components/TetrisGame';
 import BrickBreakerGame from '../components/BrickBreakerGame';
 import AirplaneGame from '../components/AirplaneGame';
 
-export { CardMatchGame, TetrisGame, BrickBreakerGame, AirplaneGame };
+import { SamokGame, OmokGame } from '../components/SamokGame';
+import { OthelloGame, JanggiGame, ChessGame } from '../components/BoardGames2P';
+import { MinesweeperGame } from '../components/MinesweeperGame';
+export { CardMatchGame, TetrisGame, BrickBreakerGame, AirplaneGame, SamokGame, OmokGame, OthelloGame, JanggiGame, ChessGame, MinesweeperGame };
 
 function getOrCreateClientId() {
     let cid = null;
@@ -3133,7 +3136,7 @@ export function WhackMoleGame({ socket, pin, nickname, groupId, baseScore = 0, o
     );
 }
 
-export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+function _LegacySamokGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
     // Initial 9x9 board: rows 0..8, cols 0..8
     const [bounds, setBounds] = useState({ minR: 0, maxR: 8, minC: 0, maxC: 8 });
     // stones: { "r,c": "black" | "white" }
@@ -3951,9 +3954,9 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
 }
 
 // Backward compatibility alias
-export const OmokGame = SamokGame;
+const _LegacyOmokGame = _LegacySamokGame;
 
-export function MinesweeperGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+function _LegacyMinesweeperGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
     const GRID_SIZE = 25; // 5x5
     const [grid, setGrid] = useState([]); 
     const [revealed, setRevealed] = useState(Array(GRID_SIZE).fill(false));
@@ -4196,7 +4199,7 @@ export function SpeedNumbersGame({ socket, pin, nickname, groupId, baseScore = 0
     );
 }
 
-export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+function _LegacyJanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
     const [board, setBoard] = useState(Array(25).fill(null)); // 5x5 Grid Janggi
     const [selectedPiece, setSelectedPiece] = useState(null);
     const [moves, setMoves] = useState(0);
@@ -4293,7 +4296,7 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
     );
 }
 
-export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+function _LegacyChessGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
     const [board, setBoard] = useState(Array(25).fill(null)); // 5x5 board
     const [selectedPiece, setSelectedPiece] = useState(null);
     const [moves, setMoves] = useState(0);
@@ -5201,7 +5204,7 @@ export function ReactionSpeedGame({ socket, pin, nickname = '플레이어', grou
 }
 export const GoStopGame = ReactionSpeedGame;
 
-export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+function _LegacyOthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
     const [board, setBoard] = useState(Array(36).fill(null)); // 6x6 board
     const [isBlack, setIsBlack] = useState(true);
     const [roundScore, setRoundScore] = useState(0);

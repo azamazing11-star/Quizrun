@@ -12,6 +12,26 @@ import {
     getSavedBettingNews,
     addCustomBettingNews
 } from '../data/bettingOnFactData';
+import { BettingTeamFloor, TeamSettlementBoard, formatManwon, getSecondLowestTeamCash } from './BettingTeamFloor';
+
+function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []) {
+    const safeCount = Math.max(2, Math.min(10, Number(count) || 5));
+    const safeDefault = Math.max(0, Math.floor(Number(defaultCapital) || 100));
+    return Array.from({ length: safeCount }, (_, i) => {
+        const cap = customCapitals[i] !== undefined ? Math.max(0, Math.floor(Number(customCapitals[i]) || 0)) : safeDefault;
+        return {
+            id: i + 1,
+            name: `${i + 1}조`,
+            cash: cap,
+            loanPrincipal: 0,
+            debt: 0,
+            betChoice: null,
+            betAmount: 0,
+            lastDelta: 0,
+            lastResult: null
+        };
+    });
+}
 
 // 주가 흐름 SVG 차트 컴포넌트
 function StockResultChart({ points = [100, 105, 110, 115, 120], isUp = true, changePct = '+10%', priceAtNews = '', priceAfter = '' }) {
@@ -199,14 +219,14 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             onClick={onToggle}
             title={isSpeaking ? '클릭하면 아나운서 일시정지' : '클릭하면 아나운서 다시 읽기'}
             style={{
-                width: '198px',
-                borderRadius: '16px',
+                width: '146px',
+                borderRadius: '14px',
                 overflow: 'hidden',
                 background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
                 border: isSpeaking ? '2.5px solid #ef4444' : '2px solid #334155',
                 boxShadow: isSpeaking
-                    ? '0 10px 26px rgba(239, 68, 68, 0.24), 0 4px 12px rgba(15, 23, 42, 0.28)'
-                    : '0 8px 20px rgba(15, 23, 42, 0.18)',
+                    ? '0 8px 20px rgba(239, 68, 68, 0.24), 0 4px 10px rgba(15, 23, 42, 0.28)'
+                    : '0 6px 16px rgba(15, 23, 42, 0.18)',
                 cursor: onToggle ? 'pointer' : 'default',
                 userSelect: 'none',
                 transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
@@ -214,7 +234,7 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             }}
         >
             {/* 상단 방송 스튜디오 화면 영역 */}
-            <div style={{ position: 'relative', width: '100%', height: '148px' }}>
+            <div style={{ position: 'relative', width: '100%', height: '108px' }}>
                 {/* ON AIR / 상태 배지 */}
                 <div style={{
                     position: 'absolute',
@@ -505,14 +525,26 @@ export default function BettingOnFactGame({
     const [currentIndex, setCurrentIndex] = useState(0);
     const [showHint, setShowHint] = useState(false); // true = 쉬운 뉴스 모드
 
-    // 기본 화면 글자 크기 조절 (처음부터 크게 보기)
-    const [fontScale, setFontScale] = useState(1.28);
+    // 기본 화면 글자 크기 조절 (한 화면에 꽉 차게 기본 1.02)
+    const [fontScale, setFontScale] = useState(1.02);
 
     // 아나운서 TTS 상태 ('idle' | 'speaking' | 'paused')
     const [autoTts, setAutoTts] = useState(true);
     const [ttsStatus, setTtsStatus] = useState('idle');
     const [announcerGender, setAnnouncerGender] = useState('female'); // 라운드별 남/여 교대
+    // 아나운서 TTS 상태 (실제 뉴스 아나운서 속도 기본 1.2x)
+    const [ttsRate, setTtsRate] = useState(1.2);
+    const ttsRateRef = useRef(ttsRate);
+    ttsRateRef.current = ttsRate;
     const ttsSessionRef = useRef(0);
+
+    // 조별 실전 배팅 & 사채업자 상태 (기본 5조, 조별 개별 초기 자금 설정 가능)
+    const [teamCount, setTeamCount] = useState(5);
+    const [initialCapital, setInitialCapital] = useState(100);
+    const [teamStartingCapitals, setTeamStartingCapitals] = useState([100, 100, 100, 100, 100]);
+    const [teams, setTeams] = useState(() => createInitialTeams(5, 100));
+    const [selectedLoanTeamId, setSelectedLoanTeamId] = useState(1);
+    const [loanSharkMsg, setLoanSharkMsg] = useState('하위 2위 보유금까지 빌려주지. 단, 이자는 100%야!');
 
     // 본인 베팅 상태
     const [myChoice, setMyChoice] = useState(null); // 'UP' | 'DOWN'
@@ -555,7 +587,9 @@ export default function BettingOnFactGame({
         votes,
         playerStats,
         selectedYear,
-        selectedCategory
+        selectedCategory,
+        teams,
+        loanSharkMsg
     };
 
     useEffect(() => {
@@ -613,12 +647,13 @@ export default function BettingOnFactGame({
             if (picked && picked.voice) {
                 utter.voice = picked.voice;
             }
+            const baseRate = ttsRateRef.current || 1.2;
             if (gender === 'male') {
                 utter.pitch = picked?.hasNativeGender ? 0.96 : 0.78;
-                utter.rate = 0.98;
+                utter.rate = Number(Math.max(0.8, Math.min(1.6, baseRate - 0.02)).toFixed(2));
             } else {
                 utter.pitch = picked?.hasNativeGender ? 1.04 : 1.12;
-                utter.rate = 1.02;
+                utter.rate = Number(Math.max(0.8, Math.min(1.6, baseRate + 0.02)).toFixed(2));
             }
 
             utter.onstart = () => {
@@ -734,6 +769,8 @@ export default function BettingOnFactGame({
             if (payload.playerStats !== undefined) setPlayerStats(payload.playerStats);
             if (payload.selectedYear !== undefined) setSelectedYear(payload.selectedYear);
             if (payload.selectedCategory !== undefined) setSelectedCategory(payload.selectedCategory);
+            if (payload.teams !== undefined) setTeams(payload.teams);
+            if (payload.loanSharkMsg !== undefined) setLoanSharkMsg(payload.loanSharkMsg);
 
             if (payload.currentIndex !== undefined && payload.currentIndex !== stateRef.current.currentIndex) {
                 setCurrentIndex(payload.currentIndex);
@@ -905,6 +942,12 @@ export default function BettingOnFactGame({
         setPlayerStats({});
         scoredRoundRef.current = -1;
 
+        const freshTeams = createInitialTeams(teamCount, initialCapital, teamStartingCapitals);
+        setTeams(freshTeams);
+        setSelectedLoanTeamId(1);
+        const startLoanMsg = '하위 2위 보유금까지 빌려주지. 단, 이자는 100%야!';
+        setLoanSharkMsg(startLoanMsg);
+
         playSound('submit');
         broadcastGameState({
             phase: 'news',
@@ -913,8 +956,168 @@ export default function BettingOnFactGame({
             allowHint,
             showHint: false,
             votes: {},
-            playerStats: {}
+            playerStats: {},
+            teams: freshTeams,
+            loanSharkMsg: startLoanMsg
         });
+    };
+
+    // ==================== 조별 실전 배팅 & 사채업자 핸들러 ====================
+    const handleApplyBulkCapital = (amt) => {
+        const safeAmt = Math.max(0, Math.floor(Number(amt) || 0));
+        setInitialCapital(safeAmt);
+        setTeamStartingCapitals(Array.from({ length: teamCount }, () => safeAmt));
+    };
+
+    const handleSetSingleTeamStartCapital = (idx, rawVal) => {
+        const safeAmt = Math.max(0, Math.floor(Number(rawVal) || 0));
+        setTeamStartingCapitals(prev => {
+            const next = Array.from({ length: teamCount }, (_, i) => (prev[i] !== undefined ? prev[i] : initialCapital));
+            next[idx] = safeAmt;
+            return next;
+        });
+    };
+
+    const handleChangeTeamCount = (nextCount) => {
+        const clamped = Math.max(2, Math.min(10, Number(nextCount) || 5));
+        setTeamCount(clamped);
+        setTeamStartingCapitals(prev =>
+            Array.from({ length: clamped }, (_, i) => (prev[i] !== undefined ? prev[i] : initialCapital))
+        );
+        setTeams(prev => {
+            const next = [];
+            for (let i = 0; i < clamped; i++) {
+                if (prev[i]) {
+                    next.push(prev[i]);
+                } else {
+                    next.push({
+                        id: i + 1,
+                        name: `${i + 1}조`,
+                        cash: initialCapital,
+                        loanPrincipal: 0,
+                        debt: 0,
+                        betChoice: null,
+                        betAmount: 0,
+                        lastDelta: 0,
+                        lastResult: null
+                    });
+                }
+            }
+            if (isHost) broadcastGameState({ teams: next });
+            return next;
+        });
+        if (selectedLoanTeamId > clamped) setSelectedLoanTeamId(1);
+    };
+
+    const handleSelectTeamBet = (teamId, choice) => {
+        if (!isHost || phase !== 'news') return;
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                const autoAmt = choice && t.betAmount === 0 && t.cash > 0 ? Math.min(20, t.cash) : (choice ? t.betAmount : 0);
+                return { ...t, betChoice: choice, betAmount: autoAmt };
+            });
+            broadcastGameState({ teams: next });
+            return next;
+        });
+        playSound('submit');
+    };
+
+    const handleAdjustTeamAmount = (teamId, delta) => {
+        if (!isHost || phase !== 'news') return;
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                const nextAmt = Math.max(0, Math.min(t.cash, (t.betAmount || 0) + delta));
+                return { ...t, betAmount: nextAmt };
+            });
+            broadcastGameState({ teams: next });
+            return next;
+        });
+    };
+
+    const handleSetTeamAmount = (teamId, rawVal) => {
+        if (!isHost || phase !== 'news') return;
+        const parsed = Math.max(0, Math.floor(Number(rawVal) || 0));
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                return { ...t, betAmount: Math.min(t.cash, parsed) };
+            });
+            broadcastGameState({ teams: next });
+            return next;
+        });
+    };
+
+    const handleBorrowLoan = (teamId, amount) => {
+        if (!isHost) return;
+        const target = teams.find(t => t.id === teamId);
+        if (!target) return;
+        const secondLowestCash = getSecondLowestTeamCash(teams);
+        const remainingCap = Math.max(0, secondLowestCash - (target.loanPrincipal || 0));
+        const actualBorrow = Math.min(Math.max(0, Math.floor(Number(amount) || 0)), remainingCap);
+        if (actualBorrow <= 0) {
+            setLoanSharkMsg(`한도 초과야! 하위 2위 보유금(${formatManwon(secondLowestCash)})까지만 빌려줄 수 있어.`);
+            return;
+        }
+        // 이자 100%: 원금 actualBorrow + 이자 actualBorrow = 총 상환액 actualBorrow * 2
+        const repayAdded = actualBorrow * 2;
+        const nextMsg = `${target.name} ${formatManwon(actualBorrow)} 대출 완료! 이자 100% 포함 총 ${formatManwon(repayAdded)} 갚아야 해.`;
+        setLoanSharkMsg(nextMsg);
+        setTeams(prev => {
+            const next = prev.map(t => (
+                t.id === teamId
+                    ? {
+                        ...t,
+                        cash: t.cash + actualBorrow,
+                        loanPrincipal: (t.loanPrincipal || 0) + actualBorrow,
+                        debt: t.debt + repayAdded
+                    }
+                    : t
+            ));
+            broadcastGameState({ teams: next, loanSharkMsg: nextMsg });
+            return next;
+        });
+        playSound('correct');
+    };
+
+    const handleEndGameEarly = () => {
+        if (!isHost) return;
+        stopAnnouncer();
+        setPhase('final');
+        playSound('fanfare');
+        broadcastGameState({
+            phase: 'final',
+            teams
+        });
+    };
+
+    const handleRepayLoan = (teamId, amount) => {
+        if (!isHost || amount <= 0) return;
+        const target = teams.find(t => t.id === teamId);
+        if (!target) return;
+        const repay = Math.min(amount, target.debt, target.cash);
+        if (repay <= 0) return;
+        const remainDebt = target.debt - repay;
+        const nextMsg = remainDebt === 0
+            ? `허어… ${target.name} 전액 상환이라니! 다음에도 돈 필요하면 언제든 들르게!`
+            : `${target.name} ${formatManwon(repay)} 상환 확인! 남은 빚은 ${formatManwon(remainDebt)}이네.`;
+        setLoanSharkMsg(nextMsg);
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                const nextCash = t.cash - repay;
+                return {
+                    ...t,
+                    cash: nextCash,
+                    debt: t.debt - repay,
+                    betAmount: Math.min(t.betAmount, nextCash)
+                };
+            });
+            broadcastGameState({ teams: next, loanSharkMsg: nextMsg });
+            return next;
+        });
+        playSound('submit');
     };
 
     const handleSelectChoice = (choice) => {
@@ -1027,11 +1230,37 @@ export default function BettingOnFactGame({
             }
         });
 
+        // 조별 실전 배팅 정산 (사채 이자는 대출 시 100% 확정 적용되어 최종 종료 시 원리금 일괄 차감)
+        const settledTeams = teams.map(t => {
+            let nextCash = t.cash;
+            let lastDelta = 0;
+            let lastResult = 'none';
+            if (t.betChoice && t.betAmount > 0) {
+                if (t.betChoice === currentNews.answer) {
+                    nextCash += t.betAmount;
+                    lastDelta = t.betAmount;
+                    lastResult = 'win';
+                } else {
+                    nextCash = Math.max(0, nextCash - t.betAmount);
+                    lastDelta = -t.betAmount;
+                    lastResult = 'lose';
+                }
+            }
+            return {
+                ...t,
+                cash: nextCash,
+                lastDelta,
+                lastResult
+            };
+        });
+
+        setTeams(settledTeams);
         setPlayerStats(nextStats);
         setPhase('result');
         broadcastGameState({
             phase: 'result',
-            playerStats: nextStats
+            playerStats: nextStats,
+            teams: settledTeams
         });
     };
 
@@ -1040,6 +1269,15 @@ export default function BettingOnFactGame({
         stopAnnouncer();
         if (currentIndex + 1 < deck.length) {
             const nextIdx = currentIndex + 1;
+            const clearedTeams = teams.map(t => ({
+                ...t,
+                betChoice: null,
+                betAmount: 0,
+                lastDelta: 0,
+                lastInterest: 0,
+                lastResult: null
+            }));
+            setTeams(clearedTeams);
             setCurrentIndex(nextIdx);
             setPhase('news');
             setShowHint(false);
@@ -1051,13 +1289,15 @@ export default function BettingOnFactGame({
                 phase: 'news',
                 currentIndex: nextIdx,
                 showHint: false,
-                votes: {}
+                votes: {},
+                teams: clearedTeams
             });
         } else {
             setPhase('final');
             playSound('fanfare');
             broadcastGameState({
-                phase: 'final'
+                phase: 'final',
+                teams
             });
         }
     };
@@ -1416,6 +1656,104 @@ export default function BettingOnFactGame({
                         </div>
                     </div>
 
+                    {/* 4. 조별 자금 & 사채업자 배팅 설정 (조별 개별 초기 자금 설정 지원) */}
+                    <div style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                        padding: '12px 14px',
+                        borderRadius: '14px',
+                        background: 'linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)',
+                        border: '1.5px solid #bfdbfe'
+                    }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.92rem', fontWeight: '900', color: '#0f172a' }}>👥 참여 조 수:</span>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#ffffff', padding: '3px 7px', borderRadius: '10px', border: '1.5px solid #cbd5e1' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleChangeTeamCount(Math.max(2, teamCount - 1))}
+                                        style={{ width: '26px', height: '26px', borderRadius: '7px', border: 'none', background: '#e2e8f0', color: '#0f172a', fontWeight: '950', cursor: 'pointer', fontSize: '1rem' }}
+                                    >−</button>
+                                    <span style={{ fontSize: '0.92rem', fontWeight: '950', color: '#1d4ed8', minWidth: '40px', textAlign: 'center' }}>{teamCount}개 조</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleChangeTeamCount(Math.min(10, teamCount + 1))}
+                                        style={{ width: '26px', height: '26px', borderRadius: '7px', border: 'none', background: '#1d4ed8', color: '#ffffff', fontWeight: '950', cursor: 'pointer', fontSize: '1rem' }}
+                                    >+</button>
+                                </div>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.88rem', fontWeight: '900', color: '#0f172a' }}>💵 일괄 초기 자금:</span>
+                                {[50, 100, 300, 500].map(amt => (
+                                    <button
+                                        key={amt}
+                                        type="button"
+                                        onClick={() => handleApplyBulkCapital(amt)}
+                                        style={{
+                                            padding: '5px 10px',
+                                            borderRadius: '8px',
+                                            border: initialCapital === amt ? '2px solid #2563eb' : '1.5px solid #cbd5e1',
+                                            background: initialCapital === amt ? '#2563eb' : '#ffffff',
+                                            color: initialCapital === amt ? '#ffffff' : '#334155',
+                                            fontWeight: '900',
+                                            fontSize: '0.82rem',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        {amt}만원
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* 조별 개별 시작 금액 설정 */}
+                        <div>
+                            <div style={{ fontSize: '0.78rem', fontWeight: '850', color: '#475569', marginBottom: '6px' }}>
+                                ✏️ 각 조별 시작 금액 개별 설정 (조마다 다르게 시작 가능 · 만원 단위):
+                            </div>
+                            <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: `repeat(${Math.min(5, teamCount)}, minmax(0, 1fr))`,
+                                gap: '7px'
+                            }}>
+                                {Array.from({ length: teamCount }, (_, idx) => (
+                                    <div key={idx} style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        background: '#ffffff',
+                                        padding: '5px 8px',
+                                        borderRadius: '9px',
+                                        border: '1px solid #cbd5e1'
+                                    }}>
+                                        <span style={{ fontSize: '0.82rem', fontWeight: '950', color: '#1e3a8a', flexShrink: 0 }}>{idx + 1}조</span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            step={10}
+                                            value={teamStartingCapitals[idx] !== undefined ? teamStartingCapitals[idx] : initialCapital}
+                                            onChange={(e) => handleSetSingleTeamStartCapital(idx, e.target.value)}
+                                            style={{
+                                                width: '100%',
+                                                minWidth: 0,
+                                                padding: '3px 5px',
+                                                borderRadius: '6px',
+                                                border: '1px solid #94a3b8',
+                                                fontSize: '0.84rem',
+                                                fontWeight: '900',
+                                                textAlign: 'right',
+                                                color: '#0f172a'
+                                            }}
+                                        />
+                                        <span style={{ fontSize: '0.74rem', fontWeight: '800', color: '#64748b', flexShrink: 0 }}>만</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
                     {/* 시작 버튼 */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '6px', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '0.94rem', color: '#64748b', fontWeight: '700' }}>
@@ -1686,6 +2024,12 @@ export default function BettingOnFactGame({
                         </div>
                     )}
 
+                    {isWideHostView && teams.length > 0 && (
+                        <div style={{ marginTop: '16px', textAlign: 'left' }}>
+                            <TeamSettlementBoard teams={teams} isFinal />
+                        </div>
+                    )}
+
                     {myRoundHistory.length > 0 && (
                         <div style={{
                             marginTop: '14px',
@@ -1896,6 +2240,34 @@ export default function BettingOnFactGame({
 
                         <button
                             type="button"
+                            onClick={() => {
+                                const nextRate = ttsRate < 1.1 ? 1.2 : ttsRate < 1.3 ? 1.35 : 1.0;
+                                setTtsRate(nextRate);
+                                ttsRateRef.current = nextRate;
+                                if (ttsStatus === 'speaking' && currentNews) {
+                                    speakNewsArticle(currentNews, showHint, currentIndex);
+                                }
+                            }}
+                            title="아나운서 낭독 속도 변경 (1.0x / 1.2x / 1.35x)"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                                padding: '5px 9px',
+                                borderRadius: '8px',
+                                border: '1px solid rgba(250, 204, 21, 0.4)',
+                                background: 'rgba(250, 204, 21, 0.16)',
+                                color: '#fde047',
+                                fontSize: '0.78rem',
+                                fontWeight: '900',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            ⚡ {ttsRate}x
+                        </button>
+
+                        <button
+                            type="button"
                             onClick={() => setAutoTts(prev => !prev)}
                             title="새 뉴스 시작 시 자동 낭독 켜기/끄기"
                             style={{
@@ -1963,22 +2335,40 @@ export default function BettingOnFactGame({
                     )}
 
                     {isHost && (
-                        <button
-                            type="button"
-                            onClick={handleBackToSetup}
-                            style={{
-                                border: '1px solid rgba(255,255,255,0.3)',
-                                background: 'rgba(255,255,255,0.12)',
-                                color: '#ffffff',
-                                borderRadius: '8px',
-                                padding: '5px 11px',
-                                fontSize: '0.8rem',
-                                fontWeight: '850',
-                                cursor: 'pointer'
-                            }}
-                        >
-                            주제 변경
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                onClick={handleEndGameEarly}
+                                style={{
+                                    border: '1px solid rgba(251, 191, 36, 0.55)',
+                                    background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)',
+                                    color: '#ffffff',
+                                    borderRadius: '8px',
+                                    padding: '5px 11px',
+                                    fontSize: '0.8rem',
+                                    fontWeight: '900',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                🏁 게임 종료 (정산)
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleBackToSetup}
+                                style={{
+                                    border: '1px solid rgba(255,255,255,0.3)',
+                                    background: 'rgba(255,255,255,0.12)',
+                                    color: '#ffffff',
+                                    borderRadius: '8px',
+                                    padding: '5px 11px',
+                                    fontSize: '0.8rem',
+                                    fontWeight: '850',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                주제 변경
+                            </button>
+                        </>
                     )}
                 </div>
             </div>
@@ -2055,21 +2445,21 @@ export default function BettingOnFactGame({
                             )}
                         </div>
 
-                        {/* 대형 뉴스 본문 */}
+                        {/* 대형 뉴스 본문 + 우측 하단 아나운서 PIP (한 화면 콤팩트 배치) */}
                         <div style={{
-                            padding: isWideHostView ? '24px 28px' : '16px',
+                            padding: isWideHostView ? '12px 18px 14px' : '14px',
                             flex: 1,
                             display: 'flex',
                             flexDirection: 'column',
-                            justifyContent: 'center',
-                            gap: '18px'
+                            justifyContent: 'space-between',
+                            gap: '10px'
                         }}>
                             <h2 style={{
                                 margin: 0,
-                                fontSize: isWideHostView ? `${(fontScale * 1.42).toFixed(2)}rem` : '1.2rem',
+                                fontSize: isWideHostView ? `${(fontScale * 1.24).toFixed(2)}rem` : '1.15rem',
                                 fontWeight: '950',
                                 color: showHint ? '#78350f' : '#0f172a',
-                                lineHeight: 1.38,
+                                lineHeight: 1.32,
                                 wordBreak: 'keep-all'
                             }}>
                                 {showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline}
@@ -2077,88 +2467,89 @@ export default function BettingOnFactGame({
 
                             <div style={{
                                 display: 'flex',
-                                flexDirection: 'column',
-                                gap: '16px',
-                                fontSize: isWideHostView ? `${fontScale}rem` : '0.98rem',
-                                color: '#1e293b',
-                                lineHeight: 1.78,
-                                wordBreak: 'keep-all',
-                                background: showHint ? '#fefce8' : '#f8fafc',
-                                padding: isWideHostView ? '22px 26px' : '14px',
-                                borderRadius: '16px',
-                                borderLeft: showHint ? '6px solid #f59e0b' : '6px solid #0f172a'
+                                alignItems: 'flex-end',
+                                gap: '12px',
+                                flex: 1
                             }}>
-                                {String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')).split('\n\n').map((para, pIdx) => (
-                                    <p key={pIdx} style={{ margin: 0 }}>
-                                        {para}
-                                    </p>
-                                ))}
+                                <div style={{
+                                    flex: 1,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '8px',
+                                    fontSize: isWideHostView ? `${fontScale}rem` : '0.94rem',
+                                    color: '#1e293b',
+                                    lineHeight: 1.56,
+                                    wordBreak: 'keep-all',
+                                    background: showHint ? '#fefce8' : '#f8fafc',
+                                    padding: isWideHostView ? '12px 16px' : '12px',
+                                    borderRadius: '13px',
+                                    borderLeft: showHint ? '5px solid #f59e0b' : '5px solid #0f172a'
+                                }}>
+                                    {String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')).split('\n\n').map((para, pIdx) => (
+                                        <p key={pIdx} style={{ margin: 0 }}>
+                                            {para}
+                                        </p>
+                                    ))}
+                                </div>
+
+                                {/* 뉴스 본문 우측 하단: 상반신 남/녀 아나운서 립싱크 PIP */}
+                                {isWideHostView && (
+                                    <NewsAnnouncerPIP
+                                        gender={announcerGender}
+                                        status={ttsStatus}
+                                        onToggle={isHost ? handleTogglePauseTts : undefined}
+                                    />
+                                )}
                             </div>
                         </div>
-
-                        {/* 뉴스 카드 오른쪽 하단: 상반신 남/녀 아나운서 립싱크 PIP */}
-                        {isWideHostView && (
-                            <div style={{
-                                padding: '0 24px 18px',
-                                display: 'flex',
-                                justifyContent: 'flex-end',
-                                alignItems: 'flex-end'
-                            }}>
-                                <NewsAnnouncerPIP
-                                    gender={announcerGender}
-                                    status={ttsStatus}
-                                    onToggle={isHost ? handleTogglePauseTts : undefined}
-                                />
-                            </div>
-                        )}
                     </div>
 
                     {/* 우측 패널: 대표 예측 종목 & 당시 주가 + 관련주 시세판 + UP/DOWN 베팅 */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', justifyContent: 'space-between' }}>
                         {/* 1. 오늘의 예측 대표주 & 당시 주가 */}
                         <div style={{
                             background: 'linear-gradient(135deg, #eff6ff 0%, #e0e7ff 100%)',
-                            border: '2.5px solid #60a5fa',
-                            borderRadius: '18px',
-                            padding: '16px 18px',
-                            boxShadow: '0 6px 18px rgba(37, 99, 235, 0.1)'
+                            border: '2px solid #60a5fa',
+                            borderRadius: '14px',
+                            padding: '10px 14px',
+                            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)'
                         }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                                <span style={{ fontSize: '0.84rem', fontWeight: '950', color: '#2563eb' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                                <span style={{ fontSize: '0.78rem', fontWeight: '950', color: '#2563eb' }}>
                                     🎯 오늘의 예측 대표주
                                 </span>
                                 <span style={{
                                     background: '#ffffff',
                                     border: '1px solid #bfdbfe',
                                     color: '#1d4ed8',
-                                    padding: '3px 10px',
+                                    padding: '2px 8px',
                                     borderRadius: '999px',
-                                    fontSize: '0.78rem',
+                                    fontSize: '0.72rem',
                                     fontWeight: '900'
                                 }}>
                                     {currentNews.stockSector}
                                 </span>
                             </div>
 
-                            <div style={{ fontSize: isWideHostView ? '1.55rem' : '1.25rem', fontWeight: '950', color: '#0f172a', lineHeight: 1.25 }}>
+                            <div style={{ fontSize: isWideHostView ? '1.25rem' : '1.15rem', fontWeight: '950', color: '#0f172a', lineHeight: 1.2 }}>
                                 {currentNews.stockName}
                             </div>
 
                             {currentNews.priceAtNews && (
                                 <div style={{
-                                    marginTop: '10px',
-                                    padding: '8px 12px',
-                                    borderRadius: '10px',
+                                    marginTop: '6px',
+                                    padding: '5px 10px',
+                                    borderRadius: '8px',
                                     background: '#ffffff',
-                                    border: '1.5px solid #bfdbfe',
+                                    border: '1px solid #bfdbfe',
                                     display: 'flex',
                                     justifyContent: 'space-between',
                                     alignItems: 'center'
                                 }}>
-                                    <span style={{ fontSize: '0.84rem', fontWeight: '850', color: '#475569' }}>
+                                    <span style={{ fontSize: '0.76rem', fontWeight: '850', color: '#475569' }}>
                                         📅 {currentNews.year}년 {currentNews.month} 당시 주가
                                     </span>
-                                    <span style={{ fontSize: '1.2rem', fontWeight: '950', color: '#0f172a' }}>
+                                    <span style={{ fontSize: '1rem', fontWeight: '950', color: '#0f172a' }}>
                                         {currentNews.priceAtNews}
                                     </span>
                                 </div>
@@ -2170,14 +2561,14 @@ export default function BettingOnFactGame({
                             <div style={{
                                 background: '#ffffff',
                                 border: '1.5px solid #cbd5e1',
-                                borderRadius: '16px',
-                                padding: '12px 14px'
+                                borderRadius: '14px',
+                                padding: '8px 11px'
                             }}>
-                                <div style={{ fontSize: '0.84rem', fontWeight: '950', color: '#334155', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
+                                <div style={{ fontSize: '0.76rem', fontWeight: '950', color: '#334155', marginBottom: '5px', display: 'flex', justifyContent: 'space-between' }}>
                                     <span>📊 당시 관련주 시세판</span>
-                                    <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: '700' }}>{currentNews.year}.{currentNews.month.replace('월', '')} 기준</span>
+                                    <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: '700' }}>{currentNews.year}.{currentNews.month.replace('월', '')} 기준</span>
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                     {relatedList.map((rel, rIdx) => (
                                         <div
                                             key={rIdx}
@@ -2185,17 +2576,17 @@ export default function BettingOnFactGame({
                                                 display: 'flex',
                                                 justifyContent: 'space-between',
                                                 alignItems: 'center',
-                                                padding: '7px 10px',
-                                                borderRadius: '10px',
+                                                padding: '4px 8px',
+                                                borderRadius: '8px',
                                                 background: '#f8fafc',
                                                 border: '1px solid #e2e8f0'
                                             }}
                                         >
-                                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                <span style={{ fontSize: '0.92rem', fontWeight: '900', color: '#0f172a' }}>{rel.name}</span>
-                                                <span style={{ fontSize: '0.74rem', fontWeight: '700', color: '#64748b' }}>{rel.tag}</span>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                                                <span style={{ fontSize: '0.82rem', fontWeight: '900', color: '#0f172a', whiteSpace: 'nowrap' }}>{rel.name}</span>
+                                                <span style={{ fontSize: '0.68rem', fontWeight: '700', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rel.tag}</span>
                                             </div>
-                                            <span style={{ fontSize: '0.96rem', fontWeight: '950', color: '#1e3a8a' }}>
+                                            <span style={{ fontSize: '0.84rem', fontWeight: '950', color: '#1e3a8a', flexShrink: 0 }}>
                                                 {rel.price}
                                             </span>
                                         </div>
@@ -2233,53 +2624,51 @@ export default function BettingOnFactGame({
                                     </button>
                                 </div>
 
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                                     <button
                                         type="button"
                                         onClick={() => handleSelectChoice('UP')}
                                         style={{
-                                            padding: '16px 10px',
-                                            borderRadius: '16px',
-                                            border: myChoice === 'UP' ? '3.5px solid #991b1b' : '2px solid #fca5a5',
+                                            padding: '9px 8px',
+                                            borderRadius: '12px',
+                                            border: myChoice === 'UP' ? '3px solid #991b1b' : '2px solid #fca5a5',
                                             background: myChoice === 'UP'
                                                 ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
                                                 : 'linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)',
                                             color: myChoice === 'UP' ? '#ffffff' : '#b91c1c',
                                             cursor: 'pointer',
                                             display: 'flex',
-                                            flexDirection: 'column',
                                             alignItems: 'center',
-                                            gap: '4px',
-                                            transform: myChoice === 'UP' ? 'scale(1.02)' : 'scale(1)',
-                                            boxShadow: myChoice === 'UP' ? '0 8px 20px rgba(239, 68, 68, 0.35)' : '0 3px 8px rgba(0,0,0,0.05)'
+                                            justifyContent: 'center',
+                                            gap: '6px',
+                                            boxShadow: myChoice === 'UP' ? '0 6px 14px rgba(239, 68, 68, 0.3)' : '0 2px 6px rgba(0,0,0,0.04)'
                                         }}
                                     >
-                                        <TrendingUp size={28} />
-                                        <span style={{ fontSize: '1.15rem', fontWeight: '950' }}>오른다 (UP)</span>
+                                        <TrendingUp size={20} />
+                                        <span style={{ fontSize: '0.96rem', fontWeight: '950' }}>오른다 (UP)</span>
                                     </button>
 
                                     <button
                                         type="button"
                                         onClick={() => handleSelectChoice('DOWN')}
                                         style={{
-                                            padding: '16px 10px',
-                                            borderRadius: '16px',
-                                            border: myChoice === 'DOWN' ? '3.5px solid #1e3a8a' : '2px solid #93c5fd',
+                                            padding: '9px 8px',
+                                            borderRadius: '12px',
+                                            border: myChoice === 'DOWN' ? '3px solid #1e3a8a' : '2px solid #93c5fd',
                                             background: myChoice === 'DOWN'
                                                 ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)'
                                                 : 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
                                             color: myChoice === 'DOWN' ? '#ffffff' : '#1d4ed8',
                                             cursor: 'pointer',
                                             display: 'flex',
-                                            flexDirection: 'column',
                                             alignItems: 'center',
-                                            gap: '4px',
-                                            transform: myChoice === 'DOWN' ? 'scale(1.02)' : 'scale(1)',
-                                            boxShadow: myChoice === 'DOWN' ? '0 8px 20px rgba(37, 99, 235, 0.35)' : '0 3px 8px rgba(0,0,0,0.05)'
+                                            justifyContent: 'center',
+                                            gap: '6px',
+                                            boxShadow: myChoice === 'DOWN' ? '0 6px 14px rgba(37, 99, 235, 0.3)' : '0 2px 6px rgba(0,0,0,0.04)'
                                         }}
                                     >
-                                        <TrendingDown size={28} />
-                                        <span style={{ fontSize: '1.15rem', fontWeight: '950' }}>떨어진다 (DOWN)</span>
+                                        <TrendingDown size={20} />
+                                        <span style={{ fontSize: '0.96rem', fontWeight: '950' }}>떨어진다 (DOWN)</span>
                                     </button>
                                 </div>
 
@@ -2328,19 +2717,19 @@ export default function BettingOnFactGame({
                                 onClick={handleRevealResult}
                                 style={{
                                     width: '100%',
-                                    padding: '15px',
-                                    borderRadius: '16px',
+                                    padding: '11px',
+                                    borderRadius: '12px',
                                     border: 'none',
                                     background: 'linear-gradient(135deg, #0f172a 0%, #334155 100%)',
                                     color: '#ffffff',
-                                    fontSize: '1.1rem',
+                                    fontSize: '0.98rem',
                                     fontWeight: '950',
                                     cursor: 'pointer',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    gap: '8px',
-                                    boxShadow: '0 8px 20px rgba(15, 23, 42, 0.25)'
+                                    gap: '7px',
+                                    boxShadow: '0 6px 16px rgba(15, 23, 42, 0.22)'
                                 }}
                             >
                                 <BarChart3 size={20} />
@@ -2349,6 +2738,24 @@ export default function BettingOnFactGame({
                         )}
                     </div>
                 </div>
+            )}
+
+            {/* 하단 풀폭: 조별 실전 배팅판 + 여의도 사채업자 (긴급 대출소) */}
+            {phase === 'news' && isWideHostView && (
+                <BettingTeamFloor
+                    teams={teams}
+                    isHost={isHost}
+                    initialCapital={initialCapital}
+                    onChangeTeamCount={handleChangeTeamCount}
+                    onSelectTeamBet={handleSelectTeamBet}
+                    onAdjustTeamAmount={handleAdjustTeamAmount}
+                    onSetTeamAmount={handleSetTeamAmount}
+                    selectedLoanTeamId={selectedLoanTeamId}
+                    onSelectLoanTeam={setSelectedLoanTeamId}
+                    onBorrowLoan={handleBorrowLoan}
+                    onRepayLoan={handleRepayLoan}
+                    loanSharkMsg={loanSharkMsg}
+                />
             )}
 
             {/* ================= PHASE B: 풀스크린 2컬럼 결과 & 심층 해설 화면 ================= */}
@@ -2589,6 +2996,13 @@ export default function BettingOnFactGame({
                             </button>
                         )}
                     </div>
+                </div>
+            )}
+
+            {/* 결과 화면 하단: 조별 정산 & 실시간 순자산 순위표 */}
+            {phase === 'result' && isWideHostView && teams.length > 0 && (
+                <div style={{ marginTop: '14px' }}>
+                    <TeamSettlementBoard teams={teams} />
                 </div>
             )}
         </div>
