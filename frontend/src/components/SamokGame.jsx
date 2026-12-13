@@ -3,6 +3,7 @@ import { playSound } from '../utils/audio';
 import { parseGameKeyEvent, CONTROL_GUIDE } from '../utils/gameControls';
 import { calculateStrongSamokAIMove } from '../utils/samokAI';
 import GameFinishBanner from './GameFinishBanner';
+import { TwoPlayerBoardLayout } from './DualKeypadVisual';
 
 function emitSamokStream({
     socket, pin, gameId = 'omok', nickname, groupId = null,
@@ -816,7 +817,19 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 </div>
             )}
 
-            {/* Viewport Container */}
+            {/* Viewport Container (2인용 시 좌우 1P/2P 방향키 시각화) */}
+            <TwoPlayerBoardLayout
+                showKeypads={playMode === '2p'}
+                p1Active={!winner && isBlackTurn}
+                p2Active={!winner && !isBlackTurn}
+                p1Label="1P 흑돌⚫"
+                p2Label="2P 백돌⚪"
+                actionText="착수"
+                onP1Move={(dr, dc) => setCursor1(p => ({ r: Math.max(bounds.minR, Math.min(bounds.maxR, p.r + dr)), c: Math.max(bounds.minC, Math.min(bounds.maxC, p.c + dc)) }))}
+                onP1Action={() => handleCellClick(cursor1.r, cursor1.c, 1, true)}
+                onP2Move={(dr, dc) => setCursor2(p => ({ r: Math.max(bounds.minR, Math.min(bounds.maxR, p.r + dr)), c: Math.max(bounds.minC, Math.min(bounds.maxC, p.c + dc)) }))}
+                onP2Action={() => handleCellClick(cursor2.r, cursor2.c, 2, true)}
+            >
             <div
                 ref={containerRef}
                 onMouseDown={handleMouseDown}
@@ -959,6 +972,7 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                     </div>
                 </div>
             </div>
+            </TwoPlayerBoardLayout>
 
             {/* 조작 안내 바 */}
             <div style={{

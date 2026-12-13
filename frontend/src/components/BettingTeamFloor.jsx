@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 
 export function formatManwon(val) {
@@ -13,12 +13,15 @@ export function formatManwon(val) {
     return `${sign}${abs.toLocaleString()}만원`;
 }
 
-// 조 랭킹 중 거꾸로 두 번째(하위 2위) 조가 가진 보유 현금 계산
-export function getSecondLowestTeamCash(teams) {
+// 0원이 아닌 조들 중에서 거꾸로 두 번째(하위 2위) 조의 보유 금액 계산
+export function getSecondLowestNonZeroCash(teams) {
     if (!Array.isArray(teams) || teams.length === 0) return 0;
-    const sorted = [...teams].sort((a, b) => (a.cash || 0) - (b.cash || 0));
-    const target = sorted.length >= 2 ? sorted[1] : sorted[0];
-    return Math.max(0, Math.floor(target.cash || 0));
+    const nonZero = teams
+        .map(t => Math.floor(Number(t.cash) || 0))
+        .filter(c => c > 0)
+        .sort((a, b) => a - b);
+    if (nonZero.length === 0) return 0;
+    return nonZero.length >= 2 ? nonZero[1] : nonZero[0];
 }
 
 // 1. 뉴스 진행 중 하단: 한 화면 콤팩트 조별 배팅판 + 옆에 사채업자(긴급 대출소)
@@ -33,23 +36,32 @@ export function BettingTeamFloor({
     onSelectLoanTeam,
     onBorrowLoan,
     onRepayLoan,
+    onUndoLoan,
+    canUndoLoan = false,
     loanSharkMsg
 }) {
-    const [customLoanInput, setCustomLoanInput] = useState(50);
+    const secondLowestNonZero = getSecondLowestNonZeroCash(teams);
+    const [customLoanInput, setCustomLoanInput] = useState(() => secondLowestNonZero || 100);
+    const [userEditedLoan, setUserEditedLoan] = useState(false);
+
+    // 호스트가 직접 수정하지 않은 경우, 0원 제외 하위 2위 기준 금액을 자동으로 제안값에 반영
+    useEffect(() => {
+        if (!userEditedLoan && secondLowestNonZero > 0) {
+            setCustomLoanInput(secondLowestNonZero);
+        }
+    }, [secondLowestNonZero, userEditedLoan]);
+
     const totalUp = teams.reduce((acc, t) => acc + (t.betChoice === 'UP' ? (t.betAmount || 0) : 0), 0);
     const totalDown = teams.reduce((acc, t) => acc + (t.betChoice === 'DOWN' ? (t.betAmount || 0) : 0), 0);
     const loanTarget = teams.find(t => t.id === selectedLoanTeamId) || teams[0];
 
-    // 사채 대출 한도 = 조 랭킹 중 거꾸로 두 번째(하위 2위) 조의 보유 금액
-    const secondLowestCash = getSecondLowestTeamCash(teams);
-    const alreadyBorrowed = loanTarget ? (loanTarget.loanPrincipal || 0) : 0;
-    const remainingLoanCap = Math.max(0, secondLowestCash - alreadyBorrowed);
+    const parsedLoanAmt = Math.max(0, Math.floor(Number(customLoanInput) || 0));
 
     return (
         <div style={{
             marginTop: '8px',
             display: 'grid',
-            gridTemplateColumns: 'minmax(0, 2.25fr) minmax(270px, 0.95fr)',
+            gridTemplateColumns: 'minmax(0, 2.2fr) minmax(290px, 1fr)',
             gap: '10px',
             alignItems: 'stretch'
         }}>
@@ -262,7 +274,7 @@ export function BettingTeamFloor({
                 </div>
             </div>
 
-            {/* 우측: 🕶️ 여의도 사채업자 (하위 2위 보유금 한도 · 이자 100%) */}
+            {/* 우측: 🕶️ 여의도 사채업자 (0원 제외 하위 2위 기준 · 무제한 직접 입력 · 뒤로가기 취소 지원) */}
             <div style={{
                 background: 'linear-gradient(160deg, #18181b 0%, #27272a 55%, #3f1d2e 100%)',
                 borderRadius: '16px',
@@ -276,7 +288,7 @@ export function BettingTeamFloor({
                 gap: '6px'
             }}>
                 <div>
-                    {/* 헤더 */}
+                    {/* 헤더 + 뒤로가기(취소) 버튼 */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '5px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
                             <div style={{
@@ -297,21 +309,33 @@ export function BettingTeamFloor({
                                 <div style={{ fontSize: '0.88rem', fontWeight: '950', color: '#ffffff', lineHeight: 1.15 }}>
                                     여의도 사채업자
                                 </div>
-                                <div style={{ fontSize: '0.68rem', color: '#fca5a5', fontWeight: '850' }}>
-                                    이자 100% (원금 2배 상환)
+                                <div style={{ fontSize: '0.67rem', color: '#fca5a5', fontWeight: '850' }}>
+                                    이자 100% · 무제한 직접 입력
                                 </div>
                             </div>
                         </div>
-                        <div style={{
-                            textAlign: 'right',
-                            background: 'rgba(251,191,36,0.16)',
-                            border: '1px solid rgba(251,191,36,0.4)',
-                            borderRadius: '8px',
-                            padding: '2px 7px'
-                        }}>
-                            <div style={{ fontSize: '0.62rem', color: '#fde68a', fontWeight: '800' }}>하위 2위 기준 한도</div>
-                            <div style={{ fontSize: '0.78rem', color: '#ffffff', fontWeight: '950' }}>{formatManwon(secondLowestCash)}</div>
-                        </div>
+
+                        {isHost && (
+                            <button
+                                type="button"
+                                disabled={!canUndoLoan}
+                                onClick={onUndoLoan}
+                                title="직전 대출/상환 내역 취소 (뒤로가기)"
+                                style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '8px',
+                                    border: canUndoLoan ? '1.5px solid #f87171' : '1px solid #52525b',
+                                    background: canUndoLoan ? 'rgba(239, 68, 68, 0.25)' : '#27272a',
+                                    color: canUndoLoan ? '#fecaca' : '#71717a',
+                                    fontSize: '0.72rem',
+                                    fontWeight: '900',
+                                    cursor: canUndoLoan ? 'pointer' : 'not-allowed',
+                                    whiteSpace: 'nowrap'
+                                }}
+                            >
+                                ↩️ 뒤로가기
+                            </button>
+                        )}
                     </div>
 
                     {/* 대사 */}
@@ -331,7 +355,7 @@ export function BettingTeamFloor({
                         “{loanSharkMsg}”
                     </div>
 
-                    {/* 대상 조 선택 + 재무 상태 한 줄 */}
+                    {/* 대상 조 선택 */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '5px' }}>
                         {teams.map((t) => {
                             const active = loanTarget && loanTarget.id === t.id;
@@ -357,6 +381,7 @@ export function BettingTeamFloor({
                         })}
                     </div>
 
+                    {/* 기준 금액(0원 제외 하위 2위) & 현재 빚 */}
                     {loanTarget && (
                         <div style={{
                             display: 'flex',
@@ -368,69 +393,77 @@ export function BettingTeamFloor({
                             fontSize: '0.72rem',
                             fontWeight: '850'
                         }}>
-                            <span>남은 한도: <strong style={{ color: '#fbbf24' }}>{formatManwon(remainingLoanCap)}</strong></span>
-                            <span>상환할 빚: <strong style={{ color: loanTarget.debt > 0 ? '#f87171' : '#e2e8f0' }}>{formatManwon(loanTarget.debt)}</strong></span>
+                            <span>기준(0원제외 하위2위): <strong style={{ color: '#fbbf24' }}>{formatManwon(secondLowestNonZero)}</strong></span>
+                            <span>빚: <strong style={{ color: loanTarget.debt > 0 ? '#f87171' : '#e2e8f0' }}>{formatManwon(loanTarget.debt)}</strong></span>
                         </div>
                     )}
                 </div>
 
-                {/* 대출 / 상환 버튼 */}
+                {/* 무제한 직접 입력 대출 / 상환 버튼 */}
                 {isHost && loanTarget && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
                             <input
                                 type="number"
-                                min={10}
-                                max={Math.max(10, remainingLoanCap)}
+                                min={0}
                                 step={10}
                                 value={customLoanInput}
-                                onChange={(e) => setCustomLoanInput(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                                onChange={(e) => {
+                                    setUserEditedLoan(true);
+                                    setCustomLoanInput(e.target.value);
+                                }}
+                                placeholder="만원"
                                 style={{
-                                    width: '68px',
+                                    width: '78px',
                                     padding: '4px 6px',
                                     borderRadius: '7px',
-                                    border: '1px solid #71717a',
+                                    border: '1.5px solid #fbbf24',
                                     background: '#18181b',
                                     color: '#ffffff',
-                                    fontSize: '0.76rem',
+                                    fontSize: '0.78rem',
                                     fontWeight: '900',
                                     textAlign: 'right'
                                 }}
                             />
                             <button
                                 type="button"
-                                disabled={remainingLoanCap <= 0 || customLoanInput <= 0}
-                                onClick={() => onBorrowLoan(loanTarget.id, Math.min(customLoanInput, remainingLoanCap))}
+                                disabled={parsedLoanAmt <= 0}
+                                onClick={() => onBorrowLoan(loanTarget.id, parsedLoanAmt)}
                                 style={{
                                     flex: 1,
                                     padding: '5px 6px',
                                     borderRadius: '7px',
                                     border: '1px solid #fbbf24',
-                                    background: remainingLoanCap > 0 ? 'linear-gradient(135deg, #d97706 0%, #b45309 100%)' : '#27272a',
-                                    color: remainingLoanCap > 0 ? '#ffffff' : '#71717a',
+                                    background: parsedLoanAmt > 0 ? 'linear-gradient(135deg, #d97706 0%, #b45309 100%)' : '#27272a',
+                                    color: parsedLoanAmt > 0 ? '#ffffff' : '#71717a',
                                     fontSize: '0.74rem',
                                     fontWeight: '950',
-                                    cursor: remainingLoanCap > 0 ? 'pointer' : 'not-allowed'
+                                    cursor: parsedLoanAmt > 0 ? 'pointer' : 'not-allowed',
+                                    whiteSpace: 'nowrap'
                                 }}
                             >
-                                💵 대출 ({formatManwon(Math.min(customLoanInput, remainingLoanCap))})
+                                💵 {loanTarget.name} {formatManwon(parsedLoanAmt)} 대출
                             </button>
                             <button
                                 type="button"
-                                disabled={remainingLoanCap <= 0}
-                                onClick={() => onBorrowLoan(loanTarget.id, remainingLoanCap)}
+                                onClick={() => {
+                                    setUserEditedLoan(false);
+                                    setCustomLoanInput(secondLowestNonZero);
+                                }}
+                                title="0원 제외 하위 2위 보유금으로 금액 자동 채우기"
                                 style={{
                                     padding: '5px 7px',
                                     borderRadius: '7px',
                                     border: '1px solid #f59e0b',
-                                    background: remainingLoanCap > 0 ? '#78350f' : '#27272a',
-                                    color: remainingLoanCap > 0 ? '#fef3c7' : '#71717a',
-                                    fontSize: '0.72rem',
+                                    background: '#78350f',
+                                    color: '#fef3c7',
+                                    fontSize: '0.7rem',
                                     fontWeight: '900',
-                                    cursor: remainingLoanCap > 0 ? 'pointer' : 'not-allowed'
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap'
                                 }}
                             >
-                                한도최대
+                                기준채우기
                             </button>
                         </div>
 

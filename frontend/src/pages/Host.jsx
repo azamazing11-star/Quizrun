@@ -2101,7 +2101,7 @@ export default function Host({ socket }) {
                                     </div>
                                 ) : (
                                     /* Offline Mode or Host Solo: Host Directly Plays & Controls */
-                                    <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact') ? '100%' : '540px' }}>
+                                    <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact') ? '100%' : ((gameId === 'omok' || gameId === 'samok' || gameId === 'othello' || gameId === 'janggi' || gameId === 'chess' || gameId === 'minesweeper') ? '920px' : '540px') }}>
                                         {gameId === 'yutnori' && <YutnoriGame />}
                                         {gameId === 'card_match' && <CardMatchGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'rock_paper_scissors' && <RpsGame />}
@@ -2257,6 +2257,36 @@ export default function Host({ socket }) {
                                         )}
                                     </div>
                                 </div>
+
+                                {/* 모바일 1:1 대결 QR 코드 카드 */}
+                                {(location.state?.pin || pin) && (
+                                    <div className="glass-panel" style={{
+                                        padding: '1rem',
+                                        background: '#ffffff',
+                                        borderRadius: '20px',
+                                        border: '1.5px solid #bfdbfe',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        textAlign: 'center',
+                                        boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)'
+                                    }}>
+                                        <div style={{ fontSize: '0.86rem', fontWeight: '950', color: '#1e3a8a' }}>
+                                            📱 모바일 2인 대결 QR 코드
+                                        </div>
+                                        <div style={{ background: '#ffffff', padding: '8px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                            <QRCode
+                                                value={getParticipantJoinUrl(location.state?.pin || pin, publicUrl, serverIp)}
+                                                size={124}
+                                            />
+                                        </div>
+                                        <div style={{ fontSize: '0.76rem', color: '#475569', fontWeight: '800', lineHeight: 1.35 }}>
+                                            두 명이 각자 폰으로 스캔하면<br />
+                                            <strong style={{ color: '#2563eb' }}>실시간 1:1 모바일 대결</strong>이 시작됩니다!
+                                        </div>
+                                    </div>
+                                )}
 
                                 {/* Actions / Controls */}
                                 <div className="glass-panel" style={{ 

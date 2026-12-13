@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { playSound } from '../utils/audio';
 import { parseGameKeyEvent, CONTROL_GUIDE } from '../utils/gameControls';
 import GameFinishBanner from './GameFinishBanner';
+import { TwoPlayerBoardLayout } from './DualKeypadVisual';
 
 function emitMineStream({
     socket, pin, nickname, groupId = null,
@@ -728,7 +729,19 @@ export function MinesweeperGame({ socket, pin, nickname, groupId, baseScore = 0,
                 </div>
             )}
 
-            {/* 지뢰찾기 보드 */}
+            {/* 지뢰찾기 보드 (2인용 시 좌우 1P/2P 방향키 시각화) */}
+            <TwoPlayerBoardLayout
+                showKeypads={gameStyle === '2p'}
+                p1Active={status === 'playing' && isP1Turn}
+                p2Active={status === 'playing' && !isP1Turn}
+                p1Label="1P (파랑)"
+                p2Label="2P (빨강)"
+                actionText="열기"
+                onP1Move={(dr, dc) => setCursor1(p => ({ r: Math.max(0, Math.min(cfg.rows - 1, p.r + dr)), c: Math.max(0, Math.min(cfg.cols - 1, p.c + dc)) }))}
+                onP1Action={() => openCell(cursor1.r * cfg.cols + cursor1.c, 1)}
+                onP2Move={(dr, dc) => setCursor2(p => ({ r: Math.max(0, Math.min(cfg.rows - 1, p.r + dr)), c: Math.max(0, Math.min(cfg.cols - 1, p.c + dc)) }))}
+                onP2Action={() => openCell(cursor2.r * cfg.cols + cursor2.c, 2)}
+            >
             <div style={{
                 display: 'flex',
                 justifyContent: 'center',
@@ -820,6 +833,7 @@ export function MinesweeperGame({ socket, pin, nickname, groupId, baseScore = 0,
                     })}
                 </div>
             </div>
+            </TwoPlayerBoardLayout>
 
             {/* 조작 안내 바 */}
             <div style={{

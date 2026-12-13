@@ -19,6 +19,9 @@ export function isTypingTarget(target) {
 export function parseGameKeyEvent(e, mode = '1p') {
     if (!e || isTypingTarget(e.target)) return null;
     const code = e.code || '';
+    const key = e.key || '';
+    const loc = e.location || 0; // 1 = LEFT, 2 = RIGHT, 3 = NUMPAD
+    const keyCode = e.keyCode || e.which || 0;
 
     if (mode === '2p') {
         // 1P (왼쪽): W(위), X(아래), A(왼쪽), D(오른쪽) / 왼쪽 Shift
@@ -26,14 +29,23 @@ export function parseGameKeyEvent(e, mode = '1p') {
         if (code === 'KeyX') return { player: 1, type: 'move', dr: 1, dc: 0 };
         if (code === 'KeyA') return { player: 1, type: 'move', dr: 0, dc: -1 };
         if (code === 'KeyD') return { player: 1, type: 'move', dr: 0, dc: 1 };
-        if (code === 'ShiftLeft') return { player: 1, type: 'action' };
+        if (code === 'ShiftLeft' || (loc === 1 && (key === 'Shift' || keyCode === 16))) {
+            if (e.repeat) return null;
+            return { player: 1, type: 'action' };
+        }
 
         // 2P (오른쪽): 숫자패드 8(위), 2(아래), 4(왼쪽), 6(오른쪽) / 오른쪽 Shift 또는 Enter
-        if (code === 'Numpad8') return { player: 2, type: 'move', dr: -1, dc: 0 };
-        if (code === 'Numpad2') return { player: 2, type: 'move', dr: 1, dc: 0 };
-        if (code === 'Numpad4') return { player: 2, type: 'move', dr: 0, dc: -1 };
-        if (code === 'Numpad6') return { player: 2, type: 'move', dr: 0, dc: 1 };
-        if (code === 'ShiftRight' || code === 'Enter' || code === 'NumpadEnter') {
+        if (code === 'Numpad8' || (loc === 3 && key === '8')) return { player: 2, type: 'move', dr: -1, dc: 0 };
+        if (code === 'Numpad2' || (loc === 3 && key === '2')) return { player: 2, type: 'move', dr: 1, dc: 0 };
+        if (code === 'Numpad4' || (loc === 3 && key === '4')) return { player: 2, type: 'move', dr: 0, dc: -1 };
+        if (code === 'Numpad6' || (loc === 3 && key === '6')) return { player: 2, type: 'move', dr: 0, dc: 1 };
+
+        // 오른쪽 Shift (한글 IME·노트북 호환을 위해 code, location===2, keyCode===16 모두 감지)
+        const isRightShift =
+            code === 'ShiftRight' ||
+            (loc === 2 && (key === 'Shift' || key === 'Process' || keyCode === 16));
+        if (isRightShift || code === 'Enter' || code === 'NumpadEnter' || key === 'Enter') {
+            if (e.repeat) return null;
             return { player: 2, type: 'action' };
         }
         return null;
@@ -44,7 +56,10 @@ export function parseGameKeyEvent(e, mode = '1p') {
     if (code === 'ArrowDown') return { player: 1, type: 'move', dr: 1, dc: 0 };
     if (code === 'ArrowLeft') return { player: 1, type: 'move', dr: 0, dc: -1 };
     if (code === 'ArrowRight') return { player: 1, type: 'move', dr: 0, dc: 1 };
-    if (code === 'Space' || code === 'Enter') return { player: 1, type: 'action' };
+    if (code === 'Space' || code === 'Enter' || code === 'NumpadEnter') {
+        if (e.repeat) return null;
+        return { player: 1, type: 'action' };
+    }
 
     return null;
 }

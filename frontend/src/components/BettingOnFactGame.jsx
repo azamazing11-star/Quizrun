@@ -12,7 +12,7 @@ import {
     getSavedBettingNews,
     addCustomBettingNews
 } from '../data/bettingOnFactData';
-import { BettingTeamFloor, TeamSettlementBoard, formatManwon, getSecondLowestTeamCash } from './BettingTeamFloor';
+import { BettingTeamFloor, TeamSettlementBoard, formatManwon } from './BettingTeamFloor';
 
 function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []) {
     const safeCount = Math.max(2, Math.min(10, Number(count) || 5));
@@ -219,7 +219,7 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             onClick={onToggle}
             title={isSpeaking ? '클릭하면 아나운서 일시정지' : '클릭하면 아나운서 다시 읽기'}
             style={{
-                width: '146px',
+                width: '162px',
                 borderRadius: '14px',
                 overflow: 'hidden',
                 background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
@@ -234,7 +234,7 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             }}
         >
             {/* 상단 방송 스튜디오 화면 영역 */}
-            <div style={{ position: 'relative', width: '100%', height: '108px' }}>
+            <div style={{ position: 'relative', width: '100%', height: '116px' }}>
                 {/* ON AIR / 상태 배지 */}
                 <div style={{
                     position: 'absolute',
@@ -453,13 +453,14 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
                 justifyContent: 'space-between',
                 gap: '6px'
             }}>
-                <span style={{ color: '#ffffff', fontSize: '0.78rem', fontWeight: '900', letterSpacing: '-0.01em' }}>
+                <span style={{ color: '#ffffff', fontSize: '0.73rem', fontWeight: '900', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
                     {isFemale ? '👩 ' : '👨 '}{anchorName}
                 </span>
                 <span style={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.66rem',
                     fontWeight: '800',
-                    color: isSpeaking ? '#fde047' : '#cbd5e1'
+                    color: isSpeaking ? '#fde047' : '#cbd5e1',
+                    whiteSpace: 'nowrap'
                 }}>
                     {isSpeaking ? '낭독 중' : isPaused ? '일시정지' : '다시 듣기'}
                 </span>
@@ -525,8 +526,8 @@ export default function BettingOnFactGame({
     const [currentIndex, setCurrentIndex] = useState(0);
     const [showHint, setShowHint] = useState(false); // true = 쉬운 뉴스 모드
 
-    // 기본 화면 글자 크기 조절 (한 화면에 꽉 차게 기본 1.02)
-    const [fontScale, setFontScale] = useState(1.02);
+    // 기본 화면 글자 크기 조절 (시원하고 큰 뉴스 본문 기본 1.24)
+    const [fontScale, setFontScale] = useState(1.24);
 
     // 아나운서 TTS 상태 ('idle' | 'speaking' | 'paused')
     const [autoTts, setAutoTts] = useState(true);
@@ -544,7 +545,8 @@ export default function BettingOnFactGame({
     const [teamStartingCapitals, setTeamStartingCapitals] = useState([100, 100, 100, 100, 100]);
     const [teams, setTeams] = useState(() => createInitialTeams(5, 100));
     const [selectedLoanTeamId, setSelectedLoanTeamId] = useState(1);
-    const [loanSharkMsg, setLoanSharkMsg] = useState('하위 2위 보유금까지 빌려주지. 단, 이자는 100%야!');
+    const [loanSharkMsg, setLoanSharkMsg] = useState('필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!');
+    const [loanHistory, setLoanHistory] = useState([]);
 
     // 본인 베팅 상태
     const [myChoice, setMyChoice] = useState(null); // 'UP' | 'DOWN'
@@ -945,7 +947,8 @@ export default function BettingOnFactGame({
         const freshTeams = createInitialTeams(teamCount, initialCapital, teamStartingCapitals);
         setTeams(freshTeams);
         setSelectedLoanTeamId(1);
-        const startLoanMsg = '하위 2위 보유금까지 빌려주지. 단, 이자는 100%야!';
+        setLoanHistory([]);
+        const startLoanMsg = '필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!';
         setLoanSharkMsg(startLoanMsg);
 
         playSound('submit');
@@ -1053,14 +1056,14 @@ export default function BettingOnFactGame({
         if (!isHost) return;
         const target = teams.find(t => t.id === teamId);
         if (!target) return;
-        const secondLowestCash = getSecondLowestTeamCash(teams);
-        const remainingCap = Math.max(0, secondLowestCash - (target.loanPrincipal || 0));
-        const actualBorrow = Math.min(Math.max(0, Math.floor(Number(amount) || 0)), remainingCap);
-        if (actualBorrow <= 0) {
-            setLoanSharkMsg(`한도 초과야! 하위 2위 보유금(${formatManwon(secondLowestCash)})까지만 빌려줄 수 있어.`);
-            return;
-        }
-        // 이자 100%: 원금 actualBorrow + 이자 actualBorrow = 총 상환액 actualBorrow * 2
+        const actualBorrow = Math.max(0, Math.floor(Number(amount) || 0));
+        if (actualBorrow <= 0) return;
+
+        // 뒤로가기(취소)용 스냅샷 저장
+        const snapshot = teams.map(t => ({ ...t }));
+        setLoanHistory(prev => [...prev.slice(-19), { teams: snapshot, msg: loanSharkMsg, desc: `${target.name} ${formatManwon(actualBorrow)} 대출` }]);
+
+        // 이자 100%: 원금 actualBorrow + 이자 actualBorrow = 총 상환액 actualBorrow * 2 (금액 무제한 허용)
         const repayAdded = actualBorrow * 2;
         const nextMsg = `${target.name} ${formatManwon(actualBorrow)} 대출 완료! 이자 100% 포함 총 ${formatManwon(repayAdded)} 갚아야 해.`;
         setLoanSharkMsg(nextMsg);
@@ -1081,6 +1084,17 @@ export default function BettingOnFactGame({
         playSound('correct');
     };
 
+    const handleUndoLoan = () => {
+        if (!isHost || loanHistory.length === 0) return;
+        const last = loanHistory[loanHistory.length - 1];
+        setLoanHistory(prev => prev.slice(0, -1));
+        const undoMsg = `↩️ 취소 완료: ${last.desc} 내역을 되돌렸습니다.`;
+        setTeams(last.teams);
+        setLoanSharkMsg(undoMsg);
+        broadcastGameState({ teams: last.teams, loanSharkMsg: undoMsg });
+        playSound('submit');
+    };
+
     const handleEndGameEarly = () => {
         if (!isHost) return;
         stopAnnouncer();
@@ -1098,6 +1112,8 @@ export default function BettingOnFactGame({
         if (!target) return;
         const repay = Math.min(amount, target.debt, target.cash);
         if (repay <= 0) return;
+        const snapshot = teams.map(t => ({ ...t }));
+        setLoanHistory(prev => [...prev.slice(-19), { teams: snapshot, msg: loanSharkMsg, desc: `${target.name} ${formatManwon(repay)} 상환` }]);
         const remainDebt = target.debt - repay;
         const nextMsg = remainDebt === 0
             ? `허어… ${target.name} 전액 상환이라니! 다음에도 돈 필요하면 언제든 들르게!`
@@ -2445,18 +2461,18 @@ export default function BettingOnFactGame({
                             )}
                         </div>
 
-                        {/* 대형 뉴스 본문 + 우측 하단 아나운서 PIP (한 화면 콤팩트 배치) */}
+                        {/* 대형 뉴스 본문 + 우측 하단 아나운서 PIP (제목-본문 밀착 + 큰 폰트) */}
                         <div style={{
-                            padding: isWideHostView ? '12px 18px 14px' : '14px',
+                            padding: isWideHostView ? '14px 20px 14px' : '14px',
                             flex: 1,
                             display: 'flex',
                             flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: '10px'
+                            justifyContent: 'flex-start',
+                            gap: '12px'
                         }}>
                             <h2 style={{
                                 margin: 0,
-                                fontSize: isWideHostView ? `${(fontScale * 1.24).toFixed(2)}rem` : '1.15rem',
+                                fontSize: isWideHostView ? `${(fontScale * 1.28).toFixed(2)}rem` : '1.18rem',
                                 fontWeight: '950',
                                 color: showHint ? '#78350f' : '#0f172a',
                                 lineHeight: 1.32,
@@ -2468,21 +2484,23 @@ export default function BettingOnFactGame({
                             <div style={{
                                 display: 'flex',
                                 alignItems: 'flex-end',
-                                gap: '12px',
+                                gap: '14px',
                                 flex: 1
                             }}>
                                 <div style={{
                                     flex: 1,
+                                    alignSelf: 'stretch',
                                     display: 'flex',
                                     flexDirection: 'column',
-                                    gap: '8px',
-                                    fontSize: isWideHostView ? `${fontScale}rem` : '0.94rem',
+                                    justifyContent: 'center',
+                                    gap: '12px',
+                                    fontSize: isWideHostView ? `${fontScale}rem` : '0.98rem',
                                     color: '#1e293b',
-                                    lineHeight: 1.56,
+                                    lineHeight: 1.68,
                                     wordBreak: 'keep-all',
                                     background: showHint ? '#fefce8' : '#f8fafc',
-                                    padding: isWideHostView ? '12px 16px' : '12px',
-                                    borderRadius: '13px',
+                                    padding: isWideHostView ? '16px 20px' : '12px',
+                                    borderRadius: '14px',
                                     borderLeft: showHint ? '5px solid #f59e0b' : '5px solid #0f172a'
                                 }}>
                                     {String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')).split('\n\n').map((para, pIdx) => (
@@ -2754,6 +2772,8 @@ export default function BettingOnFactGame({
                     onSelectLoanTeam={setSelectedLoanTeamId}
                     onBorrowLoan={handleBorrowLoan}
                     onRepayLoan={handleRepayLoan}
+                    onUndoLoan={handleUndoLoan}
+                    canUndoLoan={loanHistory.length > 0}
                     loanSharkMsg={loanSharkMsg}
                 />
             )}

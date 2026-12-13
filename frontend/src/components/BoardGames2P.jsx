@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { playSound } from '../utils/audio';
 import { parseGameKeyEvent, CONTROL_GUIDE } from '../utils/gameControls';
+import { TwoPlayerBoardLayout, useMobile2PMatch } from './DualKeypadVisual';
 
 function emitBoardStream({
     socket, pin, gameId, nickname, groupId = null,
@@ -190,6 +191,28 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
     stateRef.current = { board, isBlack, playMode, cursor1, cursor2, winnerText, roundScore };
     const aiTimerRef = useRef(null);
 
+    // QR 코드로 입장한 두 모바일 참가자 간 실시간 1:1 대결 동기화
+    const { onlineMatch, sendRemoteMove } = useMobile2PMatch({
+        socket,
+        pin,
+        gameId: 'othello',
+        nickname,
+        onMatched: (info) => {
+            if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
+            setBoard(createInitialOthelloBoard());
+            setIsBlack(true);
+            setWinnerText(null);
+            setNotice(`⚔️ 모바일 1:1 매칭! vs ${info.opponent} (${info.role === 1 ? '흑돌⚫ 선공' : '백돌⚪ 후공'})`);
+            setTimeout(() => setNotice(null), 3500);
+        },
+        onRemoteMove: (move) => {
+            if (!move || typeof move.idx !== 'number') return;
+            clickCellRef.current(move.idx, null, true);
+        }
+    });
+    const onlineMatchRef = useRef(onlineMatch);
+    onlineMatchRef.current = onlineMatch;
+
     useEffect(() => {
         emitBoardStream({
             socket, pin, gameId: 'othello', nickname, groupId,
@@ -262,10 +285,22 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
         }, 420);
     };
 
-    const clickCell = (idx, sourcePlayer = null) => {
+    const clickCell = (idx, sourcePlayer = null, isRemote = false) => {
         const st = stateRef.current;
+        const om = onlineMatchRef.current;
         if (st.winnerText) return;
-        if (st.playMode === '1p' && !st.isBlack) return;
+        if (!isRemote) {
+            if (om) {
+                const isMyOnlineTurn = (om.role === 1 && st.isBlack) || (om.role === 2 && !st.isBlack);
+                if (!isMyOnlineTurn) {
+                    setNotice(`⏳ 상대(${om.opponent})의 차례입니다!`);
+                    setTimeout(() => setNotice(null), 1300);
+                    return;
+                }
+            } else if (st.playMode === '1p' && !st.isBlack) {
+                return;
+            }
+        }
         if (st.playMode === '2p') {
             if (sourcePlayer === 1 && !st.isBlack) {
                 setNotice('⏳ 2P(백돌⚪) 차례입니다!');
@@ -316,6 +351,10 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
             }
         });
 
+        if (!isRemote && om) {
+            sendRemoteMove({ idx });
+        }
+
         const nextTurnIsBlack = !st.isBlack;
         const check = finalizeIfEnded(nextBoard, nextTurnIsBlack);
         if (!check.ended) {
@@ -323,7 +362,7 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
                 setIsBlack(st.isBlack);
             } else {
                 setIsBlack(nextTurnIsBlack);
-                if (st.playMode === '1p' && !nextTurnIsBlack) {
+                if (!om && st.playMode === '1p' && !nextTurnIsBlack) {
                     runOthelloAI(nextBoard);
                 }
             }
@@ -382,6 +421,18 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
                     {notice}
                 </div>
             )}
+            <TwoPlayerBoardLayout
+                showKeypads={!onlineMatch && playMode === '2p'}
+                p1Active={!winnerText && isBlack}
+                p2Active={!winnerText && !isBlack}
+                p1Label="1P 흑돌⚫"
+                p2Label="2P 백돌⚪"
+                actionText="착수"
+                onP1Move={(dr, dc) => setCursor1(p => ({ r: Math.max(0, Math.min(5, p.r + dr)), c: Math.max(0, Math.min(5, p.c + dc)) }))}
+                onP1Action={() => clickCell(cursor1.r * 6 + cursor1.c, 1)}
+                onP2Move={(dr, dc) => setCursor2(p => ({ r: Math.max(0, Math.min(5, p.r + dr)), c: Math.max(0, Math.min(5, p.c + dc)) }))}
+                onP2Action={() => clickCell(cursor2.r * 6 + cursor2.c, 2)}
+            >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '4px', background: '#16a34a', padding: '8px', borderRadius: '12px', border: '3px solid #14532d' }}>
                 {board.map((cell, idx) => {
                     const r = Math.floor(idx / 6);
@@ -418,6 +469,7 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
                     );
                 })}
             </div>
+            </TwoPlayerBoardLayout>
             <KeyGuideFooter playMode={playMode} />
         </div>
     );
@@ -505,10 +557,44 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
         }, 420);
     };
 
+    const { onlineMatch, sendRemoteMove } = useMobile2PMatch({
+        socket, pin, gameId: 'janggi', nickname,
+        onMatched: () => {
+            if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
+            setBoard(createInitialJanggiBoard());
+            setSelectedPiece(null);
+            setIsP1Turn(true);
+            setWinnerText(null);
+        },
+        onRemoteMove: (mv) => {
+            if (!mv || typeof mv.from !== 'number' || typeof mv.to !== 'number') return;
+            setBoard(prev => {
+                const next = [...prev];
+                const cap = next[mv.to];
+                next[mv.to] = next[mv.from];
+                next[mv.from] = null;
+                if (cap?.includes('王') || cap?.includes('將')) {
+                    setWinnerText(mv.byP1 ? '🎉 1P (楚) 승리!' : '🎉 2P (漢) 승리!');
+                    try { playSound('wrong'); } catch (e) {}
+                } else {
+                    setIsP1Turn(!mv.byP1);
+                    try { playSound('step'); } catch (e) {}
+                }
+                return next;
+            });
+        }
+    });
+    const onlineMatchRef = useRef(onlineMatch);
+    onlineMatchRef.current = onlineMatch;
+
     const handleCellClick = (idx, sourcePlayer = null) => {
         const st = stateRef.current;
+        const om = onlineMatchRef.current;
         if (st.winnerText) return;
-        if (st.playMode === '1p' && !st.isP1Turn) return;
+        if (om) {
+            const myTurn = (om.role === 1 && st.isP1Turn) || (om.role === 2 && !st.isP1Turn);
+            if (!myTurn) return;
+        } else if (st.playMode === '1p' && !st.isP1Turn) return;
         if (st.playMode === '2p') {
             if (sourcePlayer === 1 && !st.isP1Turn) return;
             if (sourcePlayer === 2 && st.isP1Turn) return;
@@ -546,13 +632,17 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
                 }
             });
 
+            if (om) {
+                sendRemoteMove({ from: st.selectedPiece, to: idx, byP1: st.isP1Turn });
+            }
+
             if (captured?.includes('王') || captured?.includes('將')) {
                 setWinnerText(st.isP1Turn ? '🎉 1P (楚) 승리!' : '🎉 2P (漢) 승리!');
                 try { playSound('fanfare'); } catch (e) {}
             } else {
                 const nextP1 = !st.isP1Turn;
                 setIsP1Turn(nextP1);
-                if (st.playMode === '1p' && !nextP1) {
+                if (!om && st.playMode === '1p' && !nextP1) {
                     runJanggiAI(nextBoard);
                 }
             }
@@ -604,6 +694,18 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
                 resetLabel="초기화"
                 statusBadge={winnerText || `${isP1Turn ? '👉 1P 楚(파랑) 차례' : (playMode === '2p' ? '👉 2P 漢(빨강) 차례' : '🤖 AI 漢(빨강) 생각 중...')}  |  ${selectedPiece !== null ? '이동할 칸 선택' : `${moves}수 (+${roundScore}점)`}`}
             />
+            <TwoPlayerBoardLayout
+                showKeypads={playMode === '2p'}
+                p1Active={!winnerText && isP1Turn}
+                p2Active={!winnerText && !isP1Turn}
+                p1Label="1P 楚(파랑)"
+                p2Label="2P 漢(빨강)"
+                actionText="선택/이동"
+                onP1Move={(dr, dc) => setCursor1(p => ({ r: Math.max(0, Math.min(4, p.r + dr)), c: Math.max(0, Math.min(4, p.c + dc)) }))}
+                onP1Action={() => handleCellClick(cursor1.r * 5 + cursor1.c, 1)}
+                onP2Move={(dr, dc) => setCursor2(p => ({ r: Math.max(0, Math.min(4, p.r + dr)), c: Math.max(0, Math.min(4, p.c + dc)) }))}
+                onP2Action={() => handleCellClick(cursor2.r * 5 + cursor2.c, 2)}
+            >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', background: '#ffe4b5', padding: '6px', borderRadius: '12px', border: '3px solid #8b4513' }}>
                 {board.map((cell, idx) => {
                     const r = Math.floor(idx / 5), c = idx % 5;
@@ -641,6 +743,7 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
                     );
                 })}
             </div>
+            </TwoPlayerBoardLayout>
             <KeyGuideFooter playMode={playMode} />
         </div>
     );
@@ -729,10 +832,44 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
         }, 420);
     };
 
+    const { onlineMatch, sendRemoteMove } = useMobile2PMatch({
+        socket, pin, gameId: 'chess', nickname,
+        onMatched: () => {
+            if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
+            setBoard(createInitialChessBoard());
+            setSelectedPiece(null);
+            setIsP1Turn(true);
+            setWinnerText(null);
+        },
+        onRemoteMove: (mv) => {
+            if (!mv || typeof mv.from !== 'number' || typeof mv.to !== 'number') return;
+            setBoard(prev => {
+                const next = [...prev];
+                const cap = next[mv.to];
+                next[mv.to] = next[mv.from];
+                next[mv.from] = null;
+                if (cap === '♚' || cap === '♔') {
+                    setWinnerText(mv.byP1 ? '🎉 1P (백 ♔) 체크메이트 승리!' : '🎉 2P (흑 ♚) 체크메이트 승리!');
+                    try { playSound('wrong'); } catch (e) {}
+                } else {
+                    setIsP1Turn(!mv.byP1);
+                    try { playSound('step'); } catch (e) {}
+                }
+                return next;
+            });
+        }
+    });
+    const onlineMatchRef = useRef(onlineMatch);
+    onlineMatchRef.current = onlineMatch;
+
     const handleCellClick = (idx, sourcePlayer = null) => {
         const st = stateRef.current;
+        const om = onlineMatchRef.current;
         if (st.winnerText) return;
-        if (st.playMode === '1p' && !st.isP1Turn) return;
+        if (om) {
+            const myTurn = (om.role === 1 && st.isP1Turn) || (om.role === 2 && !st.isP1Turn);
+            if (!myTurn) return;
+        } else if (st.playMode === '1p' && !st.isP1Turn) return;
         if (st.playMode === '2p') {
             if (sourcePlayer === 1 && !st.isP1Turn) return;
             if (sourcePlayer === 2 && st.isP1Turn) return;
@@ -770,13 +907,17 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 }
             });
 
+            if (om) {
+                sendRemoteMove({ from: st.selectedPiece, to: idx, byP1: st.isP1Turn });
+            }
+
             if (captured === '♚' || captured === '♔') {
                 setWinnerText(st.isP1Turn ? '🎉 1P (백 ♔) 체크메이트 승리!' : '🎉 2P (흑 ♚) 체크메이트 승리!');
                 try { playSound('fanfare'); } catch (e) {}
             } else {
                 const nextP1 = !st.isP1Turn;
                 setIsP1Turn(nextP1);
-                if (st.playMode === '1p' && !nextP1) {
+                if (!om && st.playMode === '1p' && !nextP1) {
                     runChessAI(nextBoard);
                 }
             }
@@ -828,6 +969,18 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 resetLabel="리셋"
                 statusBadge={winnerText || `${isP1Turn ? '👉 1P 백(♔♖♘) 차례' : (playMode === '2p' ? '👉 2P 흑(♚♜♞) 차례' : '🤖 AI 흑(♚) 생각 중...')}  |  ${selectedPiece !== null ? '이동할 칸 선택' : `${moves}수 (+${roundScore}점)`}`}
             />
+            <TwoPlayerBoardLayout
+                showKeypads={playMode === '2p'}
+                p1Active={!winnerText && isP1Turn}
+                p2Active={!winnerText && !isP1Turn}
+                p1Label="1P 백(♔)"
+                p2Label="2P 흑(♚)"
+                actionText="선택/이동"
+                onP1Move={(dr, dc) => setCursor1(p => ({ r: Math.max(0, Math.min(4, p.r + dr)), c: Math.max(0, Math.min(4, p.c + dc)) }))}
+                onP1Action={() => handleCellClick(cursor1.r * 5 + cursor1.c, 1)}
+                onP2Move={(dr, dc) => setCursor2(p => ({ r: Math.max(0, Math.min(4, p.r + dr)), c: Math.max(0, Math.min(4, p.c + dc)) }))}
+                onP2Action={() => handleCellClick(cursor2.r * 5 + cursor2.c, 2)}
+            >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '2px', background: '#e2e8f0', padding: '4px', borderRadius: '12px', border: '3px solid #475569' }}>
                 {board.map((cell, idx) => {
                     const r = Math.floor(idx / 5), c = idx % 5;
@@ -863,6 +1016,7 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                     );
                 })}
             </div>
+            </TwoPlayerBoardLayout>
             <KeyGuideFooter playMode={playMode} />
         </div>
     );
