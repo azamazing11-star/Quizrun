@@ -108,7 +108,16 @@ export function BettingTeamFloor({
                         )}
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', fontWeight: '900' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.76rem', fontWeight: '900', flexWrap: 'wrap' }}>
+                        <span style={{
+                            color: teams.length > 0 && teams.every(t => t.betSubmitted) ? '#15803d' : '#b45309',
+                            background: teams.length > 0 && teams.every(t => t.betSubmitted) ? '#dcfce7' : '#fef3c7',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            border: teams.length > 0 && teams.every(t => t.betSubmitted) ? '1px solid #86efac' : '1px solid #fde047'
+                        }}>
+                            ✅ 배팅 완료 {teams.filter(t => t.betSubmitted).length}/{teams.length}조
+                        </span>
                         <span style={{ color: '#dc2626', background: '#fef2f2', padding: '2px 8px', borderRadius: '999px', border: '1px solid #fecaca' }}>
                             📈 상승 {formatManwon(totalUp)}
                         </span>
@@ -142,19 +151,30 @@ export function BettingTeamFloor({
                                     gap: '5px'
                                 }}
                             >
-                                {/* 조 이름 + 보유금/빚 */}
+                                {/* 조 이름 + 배팅완료 배지 + 보유금/빚 */}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '3px' }}>
-                                    <span style={{
-                                        fontSize: '0.8rem',
-                                        fontWeight: '950',
-                                        color: '#0f172a',
-                                        background: '#e2e8f0',
-                                        padding: '1px 6px',
-                                        borderRadius: '6px',
-                                        flexShrink: 0
-                                    }}>
-                                        {team.name}
-                                    </span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+                                        <span style={{
+                                            fontSize: '0.8rem',
+                                            fontWeight: '950',
+                                            color: '#0f172a',
+                                            background: '#e2e8f0',
+                                            padding: '1px 6px',
+                                            borderRadius: '6px',
+                                            flexShrink: 0
+                                        }}>
+                                            {team.name}
+                                        </span>
+                                        {team.betSubmitted ? (
+                                            <span style={{ fontSize: '0.62rem', fontWeight: '900', color: '#15803d', background: '#dcfce7', padding: '1px 5px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                                                ✅완료
+                                            </span>
+                                        ) : (
+                                            <span style={{ fontSize: '0.62rem', fontWeight: '800', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                                                대기
+                                            </span>
+                                        )}
+                                    </div>
                                     <div style={{ textAlign: 'right', lineHeight: 1.15, minWidth: 0 }}>
                                         <div style={{ fontSize: '0.78rem', fontWeight: '950', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                             {formatManwon(team.cash)}
@@ -594,6 +614,296 @@ export function TeamSettlementBoard({ teams, isFinal = false }) {
                     );
                 })}
             </div>
+        </div>
+    );
+}
+
+// 3. 스마트폰 참가자 전용: 우리 조 선택 + 실전 금액 배팅 제출 패널
+export function MobileTeamBetPanel({
+    teams = [],
+    selectedTeamId,
+    onSelectTeamId,
+    draftChoice,
+    onSelectDraftChoice,
+    draftAmount,
+    onChangeDraftAmount,
+    onSubmitTeamBet,
+    isEditing,
+    onStartEdit
+}) {
+    const myTeam = teams.find(t => t.id === selectedTeamId) || null;
+    const submittedCount = teams.filter(t => t.betSubmitted).length;
+
+    if (!myTeam) {
+        return (
+            <div style={{
+                background: '#ffffff',
+                borderRadius: '18px',
+                border: '2px solid #60a5fa',
+                padding: '16px',
+                boxShadow: '0 6px 18px rgba(37, 99, 235, 0.12)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
+            }}>
+                <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: '1.1rem', fontWeight: '950', color: '#0f172a' }}>
+                        👥 우리 조를 선택하세요!
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: '700', marginTop: '3px' }}>
+                        선택한 조의 보유 자금으로 상승·하락에 직접 배팅합니다
+                    </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                    {teams.map(t => (
+                        <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => onSelectTeamId(t.id)}
+                            style={{
+                                padding: '12px 10px',
+                                borderRadius: '14px',
+                                border: '2px solid #cbd5e1',
+                                background: '#f8fafc',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '3px'
+                            }}
+                        >
+                            <span style={{ fontSize: '1.05rem', fontWeight: '950', color: '#1e3a8a' }}>{t.name}</span>
+                            <span style={{ fontSize: '0.82rem', fontWeight: '850', color: '#334155' }}>💵 {formatManwon(t.cash)}</span>
+                            {t.betSubmitted && (
+                                <span style={{ fontSize: '0.7rem', fontWeight: '900', color: '#15803d', background: '#dcfce7', padding: '1px 7px', borderRadius: '999px' }}>
+                                    ✅ 배팅 완료
+                                </span>
+                            )}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        );
+    }
+
+    const isLocked = Boolean(myTeam.betSubmitted && !isEditing);
+    const maxCash = Math.max(0, Number(myTeam.cash) || 0);
+    const safeAmt = Math.max(0, Math.min(maxCash, Math.floor(Number(draftAmount) || 0)));
+
+    return (
+        <div style={{
+            background: '#ffffff',
+            borderRadius: '18px',
+            border: isLocked ? '2.5px solid #16a34a' : '2px solid #3b82f6',
+            padding: '14px',
+            boxShadow: '0 6px 18px rgba(15, 23, 42, 0.1)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+        }}>
+            {/* 상단: 우리 조 + 보유금 + 조 변경 */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                    <span style={{
+                        fontSize: '0.96rem',
+                        fontWeight: '950',
+                        background: '#1d4ed8',
+                        color: '#ffffff',
+                        padding: '3px 10px',
+                        borderRadius: '8px'
+                    }}>
+                        {myTeam.name}
+                    </span>
+                    <div>
+                        <div style={{ fontSize: '0.95rem', fontWeight: '950', color: '#0f172a' }}>
+                            💵 {formatManwon(myTeam.cash)}
+                        </div>
+                        {myTeam.debt > 0 && (
+                            <div style={{ fontSize: '0.72rem', fontWeight: '900', color: '#dc2626' }}>
+                                💸 사채 빚 {formatManwon(myTeam.debt)}
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => onSelectTeamId(null)}
+                    style={{
+                        padding: '4px 9px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#f8fafc',
+                        color: '#475569',
+                        fontSize: '0.74rem',
+                        fontWeight: '850',
+                        cursor: 'pointer'
+                    }}
+                >
+                    조 변경
+                </button>
+            </div>
+
+            {isLocked ? (
+                <div style={{
+                    background: '#f0fdf4',
+                    border: '1.5px solid #86efac',
+                    borderRadius: '14px',
+                    padding: '14px',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                }}>
+                    <div style={{ fontSize: '1.05rem', fontWeight: '950', color: '#15803d' }}>
+                        ✅ {myTeam.name} 배팅 제출 완료!
+                    </div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: '900', color: '#0f172a' }}>
+                        {myTeam.betChoice === 'UP' ? '📈 오른다 (상승)' : '📉 떨어진다 (하락)'} ·{' '}
+                        <span style={{ color: '#2563eb' }}>{formatManwon(myTeam.betAmount)}</span>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: '800', color: '#475569' }}>
+                        전체 배팅 현황: <strong>{submittedCount} / {teams.length}조</strong> 완료 · 결과 공개 대기 중...
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onStartEdit}
+                        style={{
+                            alignSelf: 'center',
+                            padding: '6px 14px',
+                            borderRadius: '9px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            color: '#334155',
+                            fontSize: '0.78rem',
+                            fontWeight: '900',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        ✏️ 배팅 수정하기
+                    </button>
+                </div>
+            ) : (
+                <>
+                    {/* 상승 / 하락 선택 */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <button
+                            type="button"
+                            onClick={() => onSelectDraftChoice('UP')}
+                            style={{
+                                padding: '12px 8px',
+                                borderRadius: '13px',
+                                border: draftChoice === 'UP' ? '3px solid #991b1b' : '2px solid #fca5a5',
+                                background: draftChoice === 'UP' ? '#dc2626' : '#fff1f2',
+                                color: draftChoice === 'UP' ? '#ffffff' : '#b91c1c',
+                                fontSize: '0.98rem',
+                                fontWeight: '950',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px'
+                            }}
+                        >
+                            <TrendingUp size={19} /> 오른다 (UP)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onSelectDraftChoice('DOWN')}
+                            style={{
+                                padding: '12px 8px',
+                                borderRadius: '13px',
+                                border: draftChoice === 'DOWN' ? '3px solid #1e3a8a' : '2px solid #93c5fd',
+                                background: draftChoice === 'DOWN' ? '#2563eb' : '#eff6ff',
+                                color: draftChoice === 'DOWN' ? '#ffffff' : '#1d4ed8',
+                                fontSize: '0.98rem',
+                                fontWeight: '950',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px'
+                            }}
+                        >
+                            <TrendingDown size={19} /> 떨어진다 (DOWN)
+                        </button>
+                    </div>
+
+                    {/* 배팅 금액 입력 & 빠른 칩 */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                            type="number"
+                            min={0}
+                            max={maxCash}
+                            step={10}
+                            value={draftAmount}
+                            onChange={(e) => onChangeDraftAmount(e.target.value)}
+                            style={{
+                                flex: 1,
+                                padding: '9px 12px',
+                                borderRadius: '10px',
+                                border: '1.5px solid #94a3b8',
+                                fontSize: '1.05rem',
+                                fontWeight: '950',
+                                textAlign: 'right',
+                                color: '#0f172a'
+                            }}
+                        />
+                        <span style={{ fontSize: '0.9rem', fontWeight: '900', color: '#475569' }}>만원</span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                        {[
+                            { label: '+10만', action: () => onChangeDraftAmount(Math.min(maxCash, safeAmt + 10)) },
+                            { label: '+50만', action: () => onChangeDraftAmount(Math.min(maxCash, safeAmt + 50)) },
+                            { label: '올인', action: () => onChangeDraftAmount(maxCash), hot: true },
+                            { label: '0원', action: () => onChangeDraftAmount(0) }
+                        ].map((chip, idx) => (
+                            <button
+                                key={idx}
+                                type="button"
+                                onClick={chip.action}
+                                style={{
+                                    padding: '7px 4px',
+                                    borderRadius: '8px',
+                                    border: chip.hot ? '1.5px solid #f59e0b' : '1px solid #cbd5e1',
+                                    background: chip.hot ? '#fef3c7' : '#f8fafc',
+                                    color: chip.hot ? '#b45309' : '#334155',
+                                    fontSize: '0.8rem',
+                                    fontWeight: '900',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                {chip.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {/* 배팅 확정 버튼 */}
+                    <button
+                        type="button"
+                        disabled={!draftChoice || safeAmt <= 0}
+                        onClick={() => onSubmitTeamBet(myTeam.id, draftChoice, safeAmt)}
+                        style={{
+                            width: '100%',
+                            padding: '13px',
+                            borderRadius: '13px',
+                            border: 'none',
+                            background: (draftChoice && safeAmt > 0)
+                                ? 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)'
+                                : '#cbd5e1',
+                            color: '#ffffff',
+                            fontSize: '1.02rem',
+                            fontWeight: '950',
+                            cursor: (draftChoice && safeAmt > 0) ? 'pointer' : 'not-allowed',
+                            boxShadow: (draftChoice && safeAmt > 0) ? '0 6px 16px rgba(22, 163, 74, 0.3)' : 'none'
+                        }}
+                    >
+                        {draftChoice && safeAmt > 0
+                            ? `✅ ${myTeam.name} 배팅 확정 (${draftChoice === 'UP' ? '상승' : '하락'} · ${formatManwon(safeAmt)})`
+                            : '방향과 배팅 금액을 선택하세요'}
+                    </button>
+                </>
+            )}
         </div>
     );
 }

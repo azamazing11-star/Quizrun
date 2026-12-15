@@ -243,6 +243,7 @@ export default function Host({ socket }) {
     const [correctAnswer, setCorrectAnswer] = useState('');
     const [currentExplanation, setCurrentExplanation] = useState('');
     const [serverIp, setServerIp] = useState(window.location.hostname);
+    const [hostBoardMode, setHostBoardMode] = useState('auto'); // 'auto' | 'pc' | 'spectate'
     const [publicUrl, setPublicUrl] = useState(location.state?.publicUrl || '');
     const [quizType, setQuizType] = useState('mcq');
     const [showGameQrModal, setShowGameQrModal] = useState(false);
@@ -624,6 +625,31 @@ export default function Host({ socket }) {
             }
         }
     };
+
+    // 로컬 PC에서도 QR 코드에 localhost 대신 실제 LAN IP / Cloudflare 터널(publicUrl)이 즉시 반영되도록 조회
+    useEffect(() => {
+        let cancelled = false;
+        const fetchNetInfo = async () => {
+            try {
+                const res = await fetch('/api/network-info');
+                if (!res.ok) return;
+                const data = await res.json();
+                if (cancelled || !data) return;
+                if (data.ip && data.ip !== 'localhost' && data.ip !== '127.0.0.1') {
+                    setServerIp(data.ip);
+                }
+                if (data.publicUrl) {
+                    setPublicUrl(data.publicUrl);
+                }
+            } catch (e) {}
+        };
+        fetchNetInfo();
+        const timer = setInterval(fetchNetInfo, 10000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, []);
 
     // --- MULTIPLAYER GAME STATES ---
     useEffect(() => {
@@ -2044,7 +2070,7 @@ export default function Host({ socket }) {
                                         title="QR 코드로 참여자 재접속하기 (클릭 시 크게 보기)"
                                     >
                                         <div style={{ background: 'white', padding: '2px', borderRadius: '4px', display: 'flex' }}>
-                                            <QRCode value={getParticipantJoinUrl(pin, publicUrl, serverIp)} size={24} />
+                                            <QRCode value={getParticipantJoinUrl(pin, publicUrl, serverIp, gameId)} size={24} />
                                         </div>
                                         <span>QR 재접속</span>
                                     </button>
@@ -2078,7 +2104,7 @@ export default function Host({ socket }) {
                         }}>
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
                                 {/* Online Mode with Participants: Show 1st, 2nd, 3rd Place Live Spectating */}
-                                {!isOffline && participants.length > 0 && gameId !== 'stock_game' && gameId !== 'betting_on_fact' ? (
+                                {!isOffline && participants.length > 0 && gameId !== 'stock_game' && gameId !== 'betting_on_fact' && !['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) ? (
                                     <div style={{ width: '100%', height: '100%', minHeight: '520px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                         {gameId === 'card_match' && (
                                             <div style={{ width: '100%', marginBottom: '4px' }}>
@@ -2106,12 +2132,35 @@ export default function Host({ socket }) {
                                         {gameId === 'card_match' && <CardMatchGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'rock_paper_scissors' && <RpsGame />}
                                         {gameId === 'whack_mole' && <WhackMoleGame />}
-                                        {(gameId === 'omok' || gameId === 'samok') && <SamokGame />}
+                                        {['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) && participants.length >= 2 && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', padding: '8px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', flexWrap: 'wrap' }}>
+                                                <span style={{ fontSize: '0.84rem', fontWeight: '900', color: '#1e3a8a' }}>
+                                                    {hostBoardMode === 'pc'
+                                                        ? `🖥️ 컴퓨터 직접 플레이 중 (모바일 접속 ${participants.length}명)`
+                                                        : `📺 모바일 1:1 실시간 대국 중계 중 (${participants.length}명 참여)`}
+                                                </span>
+                                                <div style={{ display: 'flex', gap: '6px' }}>
+                                                    <button type="button" onClick={() => setHostBoardMode('spectate')} style={{ padding: '4px 10px', borderRadius: '8px', border: hostBoardMode !== 'pc' ? '2px solid #2563eb' : '1px solid #cbd5e1', background: hostBoardMode !== 'pc' ? '#2563eb' : '#ffffff', color: hostBoardMode !== 'pc' ? '#ffffff' : '#334155', fontSize: '0.78rem', fontWeight: '900', cursor: 'pointer' }}>📺 모바일 대결 관전</button>
+                                                    <button type="button" onClick={() => setHostBoardMode('pc')} style={{ padding: '4px 10px', borderRadius: '8px', border: hostBoardMode === 'pc' ? '2px solid #0f172a' : '1px solid #cbd5e1', background: hostBoardMode === 'pc' ? '#0f172a' : '#ffffff', color: hostBoardMode === 'pc' ? '#ffffff' : '#334155', fontSize: '0.78rem', fontWeight: '900', cursor: 'pointer' }}>🖥️ PC에서 직접 하기</button>
+                                                </div>
+                                            </div>
+                                        )}
+                                        {(gameId === 'omok' || gameId === 'samok') && (() => {
+                                            const latestSnap = Object.values(playerStreams || {}).filter(s => s?.gameData?.boardSnapshot).sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0))[0]?.gameData?.boardSnapshot || null;
+                                            const showSpectate = participants.length >= 2 && hostBoardMode !== 'pc';
+                                            return <SamokGame spectateData={showSpectate ? (latestSnap || { stones: {}, bounds: { minR: 0, maxR: 8, minC: 0, maxC: 8 }, isBlackTurn: true, blackPlayer: participants[0]?.nickname || '1P', whitePlayer: participants[1]?.nickname || '2P' }) : null} />;
+                                        })()}
                                         {gameId === 'minesweeper' && <MinesweeperGame />}
                                         {gameId === 'stock_game' && <StockGame socket={socket} pin={location.state?.pin || pin} isHost={true} participants={participants} />}
                                         {gameId === 'speed_numbers' && <SpeedNumbersGame />}
-                                        {gameId === 'janggi' && <JanggiGame />}
-                                        {gameId === 'chess' && <ChessGame />}
+                                        {gameId === 'janggi' && (() => {
+                                            const latestSnap = Object.values(playerStreams || {}).filter(s => s?.gameData?.boardSnapshot).sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0))[0]?.gameData?.boardSnapshot || null;
+                                            return <JanggiGame spectateData={participants.length >= 2 && hostBoardMode !== 'pc' ? latestSnap : null} />;
+                                        })()}
+                                        {gameId === 'chess' && (() => {
+                                            const latestSnap = Object.values(playerStreams || {}).filter(s => s?.gameData?.boardSnapshot).sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0))[0]?.gameData?.boardSnapshot || null;
+                                            return <ChessGame spectateData={participants.length >= 2 && hostBoardMode !== 'pc' ? latestSnap : null} />;
+                                        })()}
                                         {(gameId === 'card_poker' || gameId === 'card_game') && (
                                             <div style={{ width: '100%' }}>
                                                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
@@ -2134,9 +2183,13 @@ export default function Host({ socket }) {
                                                 pin={location.state?.pin || pin}
                                                 isHost={true}
                                                 participants={participants}
+                                                joinUrl={getParticipantJoinUrl(location.state?.pin || pin, publicUrl, serverIp, 'betting_on_fact')}
                                             />
                                         )}
-                                        {gameId === 'othello' && <OthelloGame />}
+                                        {gameId === 'othello' && (() => {
+                                            const latestSnap = Object.values(playerStreams || {}).filter(s => s?.gameData?.boardSnapshot).sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0))[0]?.gameData?.boardSnapshot || null;
+                                            return <OthelloGame spectateData={participants.length >= 2 && hostBoardMode !== 'pc' ? latestSnap : null} />;
+                                        })()}
                                         {gameId === 'tetris' && <TetrisGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'brick_breaker' && <BrickBreakerGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {(gameId === 'timeattack' || gameId === 'airplane_game') && <AirplaneGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
@@ -2210,7 +2263,8 @@ export default function Host({ socket }) {
                                     flex: 1, 
                                     background: '#f8fafc', 
                                     borderRadius: '24px', 
-                                    padding: '1.5rem', 
+                                    minHeight: '140px',
+                                    padding: '1rem 1.2rem', 
                                     border: '1px solid #e2e8f0',
                                     display: 'flex', 
                                     flexDirection: 'column', 
@@ -2258,30 +2312,39 @@ export default function Host({ socket }) {
                                     </div>
                                 </div>
 
-                                {/* 모바일 1:1 대결 QR 코드 카드 */}
+                                {/* 모바일 1:1 대결 QR 코드 카드 (클릭 시 크게 확대) */}
                                 {(location.state?.pin || pin) && (
-                                    <div className="glass-panel" style={{
-                                        padding: '1rem',
-                                        background: '#ffffff',
-                                        borderRadius: '20px',
-                                        border: '1.5px solid #bfdbfe',
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        alignItems: 'center',
-                                        gap: '8px',
-                                        textAlign: 'center',
-                                        boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)'
-                                    }}>
+                                    <div
+                                        className="glass-panel"
+                                        onClick={() => setShowGameQrModal(true)}
+                                        title="클릭하면 QR 코드가 크게 확대됩니다"
+                                        style={{
+                                            padding: '1rem',
+                                            background: '#ffffff',
+                                            borderRadius: '20px',
+                                            border: '2px solid #3b82f6',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                            textAlign: 'center',
+                                            cursor: 'pointer',
+                                            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.12)'
+                                        }}
+                                    >
                                         <div style={{ fontSize: '0.86rem', fontWeight: '950', color: '#1e3a8a' }}>
                                             📱 모바일 2인 대결 QR 코드
                                         </div>
                                         <div style={{ background: '#ffffff', padding: '8px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
                                             <QRCode
-                                                value={getParticipantJoinUrl(location.state?.pin || pin, publicUrl, serverIp)}
-                                                size={124}
+                                                value={getParticipantJoinUrl(location.state?.pin || pin, publicUrl, serverIp, gameId)}
+                                                size={132}
                                             />
                                         </div>
-                                        <div style={{ fontSize: '0.76rem', color: '#475569', fontWeight: '800', lineHeight: 1.35 }}>
+                                        <span style={{ fontSize: '0.72rem', fontWeight: '900', color: '#ffffff', background: '#2563eb', padding: '2px 10px', borderRadius: '999px' }}>
+                                            🔍 클릭해서 크게 확대
+                                        </span>
+                                        <div style={{ fontSize: '0.74rem', color: '#475569', fontWeight: '800', lineHeight: 1.35 }}>
                                             두 명이 각자 폰으로 스캔하면<br />
                                             <strong style={{ color: '#2563eb' }}>실시간 1:1 모바일 대결</strong>이 시작됩니다!
                                         </div>
@@ -2290,7 +2353,8 @@ export default function Host({ socket }) {
 
                                 {/* Actions / Controls */}
                                 <div className="glass-panel" style={{ 
-                                    padding: '1.5rem', 
+                                    minHeight: '140px',
+                                    padding: '1rem 1.2rem', 
                                     background: 'white', 
                                     borderRadius: '24px', 
                                     border: '1px solid #e2e8f0',
@@ -3889,7 +3953,7 @@ export default function Host({ socket }) {
                             marginBottom: '16px'
                         }}>
                             <QRCode
-                                value={getParticipantJoinUrl(pin, publicUrl, serverIp)}
+                                value={getParticipantJoinUrl(pin, publicUrl, serverIp, gameId)}
                                 size={220}
                                 style={{ height: 'auto', maxWidth: '100%', width: '100%' }}
                                 viewBox="0 0 220 220"
@@ -3908,7 +3972,7 @@ export default function Host({ socket }) {
                             방 입장 코드: <span style={{ fontSize: '1.25rem', color: 'var(--primary)', fontWeight: '900' }}>{pin}</span>
                         </div>
                         <div style={{ fontSize: '0.75rem', color: '#94a3b8', wordBreak: 'break-all' }}>
-                            {getParticipantJoinUrl(pin, publicUrl, serverIp)}
+                            {getParticipantJoinUrl(pin, publicUrl, serverIp, gameId)}
                         </div>
                     </div>
                 </div>

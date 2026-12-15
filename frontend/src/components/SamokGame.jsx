@@ -32,7 +32,7 @@ function emitSamokStream({
     }
 }
 
-export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate, spectateData = null }) {
     // Initial 9x9 board: rows 0..8, cols 0..8
     const [bounds, setBounds] = useState({ minR: 0, maxR: 8, minC: 0, maxC: 8 });
     // stones: { "r,c": "black" | "white" }
@@ -486,7 +486,17 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                     statusText: `🎉 ${nickname} 4목 승리! (${newWins}승 달성, ${movesCount}수)`,
                     progressPct: 100,
                     moves: movesCount,
-                    winner: nickname
+                    winner: nickname,
+                    boardSnapshot: {
+                        stones: nextStones,
+                        bounds: { minR, maxR, minC, maxC },
+                        lastMove: { r, c },
+                        winningLine: winLine,
+                        winner: nickname,
+                        isBlackTurn: curBlackTurn,
+                        blackPlayer: myColor === 'black' ? nickname : curMatch.opponent,
+                        whitePlayer: myColor === 'white' ? nickname : curMatch.opponent
+                    }
                 }
             });
 
@@ -511,7 +521,17 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 gameData: {
                     statusText: `⚫⚪ ${movesCount}수 진행 중 (${nextBlackTurn ? '흑돌' : '백돌'} 차례)`,
                     progressPct: Math.min(95, Math.round((movesCount / 20) * 100)),
-                    moves: movesCount
+                    moves: movesCount,
+                    boardSnapshot: {
+                        stones: nextStones,
+                        bounds: { minR, maxR, minC, maxC },
+                        lastMove: { r, c },
+                        winningLine: [],
+                        winner: null,
+                        isBlackTurn: nextBlackTurn,
+                        blackPlayer: myColor === 'black' ? nickname : curMatch.opponent,
+                        whitePlayer: myColor === 'white' ? nickname : curMatch.opponent
+                    }
                 }
             });
 
@@ -617,14 +637,21 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
         }
     };
 
-    const totalRows = bounds.maxR - bounds.minR + 1;
-    const totalCols = bounds.maxC - bounds.minC + 1;
+    const viewStones = spectateData?.stones || stones;
+    const viewBounds = spectateData?.bounds || bounds;
+    const viewLastMove = spectateData ? spectateData.lastMove : lastMove;
+    const viewWinningLine = spectateData?.winningLine || winningLine;
+    const viewWinner = spectateData ? spectateData.winner : winner;
+    const viewIsBlackTurn = spectateData ? Boolean(spectateData.isBlackTurn) : isBlackTurn;
+
+    const totalRows = viewBounds.maxR - viewBounds.minR + 1;
+    const totalCols = viewBounds.maxC - viewBounds.minC + 1;
     const cellSize = 42;
 
     const rows = [];
-    for (let r = bounds.minR; r <= bounds.maxR; r++) rows.push(r);
+    for (let r = viewBounds.minR; r <= viewBounds.maxR; r++) rows.push(r);
     const cols = [];
-    for (let c = bounds.minC; c <= bounds.maxC; c++) cols.push(c);
+    for (let c = viewBounds.minC; c <= viewBounds.maxC; c++) cols.push(c);
 
     const isPlayerWin = playMode === '2p' ? Boolean(winner) : winner === (nickname || '플레이어');
 
@@ -726,6 +753,11 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
 
                 {/* 상대 정보 & 전적 */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    {spectateData ? (
+                        <span style={{ fontWeight: '900', fontSize: '0.96rem', color: '#fde047' }}>
+                            📺 모바일 실시간 관전: ⚫ {spectateData.blackPlayer || '1P'} vs ⚪ {spectateData.whitePlayer || '2P'} ({viewWinner ? `🎉 ${viewWinner} 승리!` : (viewIsBlackTurn ? '흑돌 차례' : '백돌 차례')})
+                        </span>
+                    ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                         <span style={{
                             padding: '3px 8px',
@@ -741,6 +773,7 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                             {playMode === '2p' ? '1P (흑돌⚫) vs 2P (백돌⚪)' : `vs ${matchInfo.opponent}`}
                         </span>
                     </div>
+                    )}
 
                     {playMode === '1p' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -877,21 +910,21 @@ export function SamokGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                         {rows.map((r) =>
                             cols.map((c) => {
                                 const key = `${r},${c}`;
-                                const stone = stones[key];
-                                const isLast = lastMove && lastMove.r === r && lastMove.c === c;
-                                const isWinStone = winningLine && winningLine.includes(key);
-                                const isCur1 = !winner && cursor1.r === r && cursor1.c === c;
-                                const isCur2 = !winner && playMode === '2p' && cursor2.r === r && cursor2.c === c;
+                                const stone = viewStones[key];
+                                const isLast = viewLastMove && viewLastMove.r === r && viewLastMove.c === c;
+                                const isWinStone = viewWinningLine && viewWinningLine.includes(key);
+                                const isCur1 = !spectateData && !viewWinner && cursor1.r === r && cursor1.c === c;
+                                const isCur2 = !spectateData && !viewWinner && playMode === '2p' && cursor2.r === r && cursor2.c === c;
 
-                                const isTopEdge = r === bounds.minR;
-                                const isBottomEdge = r === bounds.maxR;
-                                const isLeftEdge = c === bounds.minC;
-                                const isRightEdge = c === bounds.maxC;
+                                const isTopEdge = r === viewBounds.minR;
+                                const isBottomEdge = r === viewBounds.maxR;
+                                const isLeftEdge = c === viewBounds.minC;
+                                const isRightEdge = c === viewBounds.maxC;
 
                                 return (
                                     <div
                                         key={key}
-                                        onClick={() => handleCellClick(r, c)}
+                                        onClick={() => !spectateData && handleCellClick(r, c)}
                                         style={{
                                             width: `${cellSize}px`,
                                             height: `${cellSize}px`,

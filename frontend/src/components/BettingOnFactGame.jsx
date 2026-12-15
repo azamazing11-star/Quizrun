@@ -5,6 +5,7 @@ import {
     Volume2, VolumeX, Pause, Play, Square, Mic
 } from 'lucide-react';
 import Confetti from 'react-confetti';
+import QRCode from 'react-qr-code';
 import { playSound } from '../utils/audio';
 import {
     BETTING_CATEGORIES,
@@ -12,7 +13,7 @@ import {
     getSavedBettingNews,
     addCustomBettingNews
 } from '../data/bettingOnFactData';
-import { BettingTeamFloor, TeamSettlementBoard, formatManwon } from './BettingTeamFloor';
+import { BettingTeamFloor, TeamSettlementBoard, MobileTeamBetPanel, formatManwon } from './BettingTeamFloor';
 
 function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []) {
     const safeCount = Math.max(2, Math.min(10, Number(count) || 5));
@@ -27,6 +28,7 @@ function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []
             debt: 0,
             betChoice: null,
             betAmount: 0,
+            betSubmitted: false,
             lastDelta: 0,
             lastResult: null
         };
@@ -509,7 +511,8 @@ export default function BettingOnFactGame({
     groupId = null,
     participants = [],
     baseScore = 0,
-    onScoreUpdate = null
+    onScoreUpdate = null,
+    joinUrl = ''
 }) {
     // 전체 뉴스 목록 (기본 100개 + 커스텀)
     const [allNews, setAllNews] = useState(getSavedBettingNews);
@@ -547,6 +550,13 @@ export default function BettingOnFactGame({
     const [selectedLoanTeamId, setSelectedLoanTeamId] = useState(1);
     const [loanSharkMsg, setLoanSharkMsg] = useState('필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!');
     const [loanHistory, setLoanHistory] = useState([]);
+
+    // 조별 모바일 QR 배팅 상태 (스마트폰 참가자 & 호스트 QR 모달)
+    const [showQrModal, setShowQrModal] = useState(false);
+    const [myMobileTeamId, setMyMobileTeamId] = useState(null);
+    const [mobileDraftChoice, setMobileDraftChoice] = useState(null);
+    const [mobileDraftAmount, setMobileDraftAmount] = useState(20);
+    const [mobileEditing, setMobileEditing] = useState(false);
 
     // 본인 베팅 상태
     const [myChoice, setMyChoice] = useState(null); // 'UP' | 'DOWN'
@@ -778,6 +788,8 @@ export default function BettingOnFactGame({
                 setCurrentIndex(payload.currentIndex);
                 setMyChoice(null);
                 setIsDoubleBet(false);
+                setMobileDraftChoice(null);
+                setMobileEditing(false);
             }
 
             if (payload.phase !== undefined) {
@@ -830,6 +842,27 @@ export default function BettingOnFactGame({
                             [voterName]: { choice, isDouble: Boolean(isDouble) }
                         };
                         broadcastGameState({ votes: next });
+                        return next;
+                    });
+                }
+                if (event === 'betting_on_fact:team_bet' && payload && payload.teamId) {
+                    const { roundIndex, teamId, choice, amount } = payload;
+                    if (roundIndex !== stateRef.current.currentIndex || stateRef.current.phase !== 'news') return;
+
+                    setTeams(prev => {
+                        const next = prev.map(t => {
+                            if (t.id !== Number(teamId)) return t;
+                            const safeAmt = Math.max(0, Math.min(t.cash, Math.floor(Number(amount) || 0)));
+                            return {
+                                ...t,
+                                betChoice: choice === 'UP' || choice === 'DOWN' ? choice : null,
+                                betAmount: safeAmt,
+                                betSubmitted: Boolean((choice === 'UP' || choice === 'DOWN') && safeAmt > 0)
+                            };
+                        });
+                        const allDone = next.length > 0 && next.every(t => t.betSubmitted);
+                        try { playSound(allDone ? 'correct' : 'step'); } catch (e) {}
+                        broadcastGameState({ teams: next });
                         return next;
                     });
                 }
@@ -1018,7 +1051,7 @@ export default function BettingOnFactGame({
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
                 const autoAmt = choice && t.betAmount === 0 && t.cash > 0 ? Math.min(20, t.cash) : (choice ? t.betAmount : 0);
-                return { ...t, betChoice: choice, betAmount: autoAmt };
+                return { ...t, betChoice: choice, betAmount: autoAmt, betSubmitted: Boolean(choice && autoAmt > 0) };
             });
             broadcastGameState({ teams: next });
             return next;
@@ -1032,7 +1065,7 @@ export default function BettingOnFactGame({
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
                 const nextAmt = Math.max(0, Math.min(t.cash, (t.betAmount || 0) + delta));
-                return { ...t, betAmount: nextAmt };
+                return { ...t, betAmount: nextAmt, betSubmitted: Boolean(t.betChoice && nextAmt > 0) };
             });
             broadcastGameState({ teams: next });
             return next;
@@ -1045,10 +1078,30 @@ export default function BettingOnFactGame({
         setTeams(prev => {
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
-                return { ...t, betAmount: Math.min(t.cash, parsed) };
+                const clamped = Math.min(t.cash, parsed);
+                return { ...t, betAmount: clamped, betSubmitted: Boolean(t.betChoice && clamped > 0) };
             });
             broadcastGameState({ teams: next });
             return next;
+        });
+    };
+
+    // 스마트폰 참가자: 우리 조 배팅 확정 전송
+    const handleSubmitMobileTeamBet = (teamId, choice, amount) => {
+        if (phase !== 'news' || isHost || isScreen || !socket || !pin) return;
+        setMobileEditing(false);
+        setMyChoice(choice);
+        playSound('submit');
+        socket.emit('room:message', {
+            pin: String(pin).trim(),
+            event: 'betting_on_fact:team_bet',
+            payload: {
+                roundIndex: currentIndex,
+                teamId,
+                choice,
+                amount,
+                submittedBy: nickname
+            }
         });
     };
 
@@ -1289,6 +1342,7 @@ export default function BettingOnFactGame({
                 ...t,
                 betChoice: null,
                 betAmount: 0,
+                betSubmitted: false,
                 lastDelta: 0,
                 lastInterest: 0,
                 lastResult: null
@@ -1770,12 +1824,43 @@ export default function BettingOnFactGame({
                         </div>
                     </div>
 
-                    {/* 시작 버튼 */}
+                    {/* 시작 버튼 & 조별 모바일 배팅 QR 코드 */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginTop: '6px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.94rem', color: '#64748b', fontWeight: '700' }}>
-                            조건에 맞는 뉴스: <strong style={{ color: '#2563eb', fontSize: '1.1rem' }}>{filteredNewsPool.length}개</strong>
-                            {filteredNewsPool.length === 0 && ' (조건에 맞는 뉴스가 없어 전체 뉴스에서 출제됩니다)'}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                            {joinUrl && (
+                                <div
+                                    onClick={() => setShowQrModal(true)}
+                                    title="클릭하면 QR 코드가 화면 가득 크게 확대됩니다"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '12px',
+                                        background: '#ffffff',
+                                        border: '2px solid #3b82f6',
+                                        borderRadius: '16px',
+                                        padding: '10px 14px',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 4px 14px rgba(37, 99, 235, 0.14)'
+                                    }}
+                                >
+                                    <QRCode value={joinUrl} size={92} />
+                                    <div style={{ lineHeight: 1.4 }}>
+                                        <div style={{ fontSize: '0.9rem', fontWeight: '950', color: '#1e3a8a' }}>📱 조별 모바일 배팅 QR</div>
+                                        <div style={{ fontSize: '0.76rem', color: '#475569', fontWeight: '700' }}>스캔하면 폰에서 조 선택 후 직접 배팅!</div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                                            {pin && <span style={{ fontSize: '0.76rem', color: '#2563eb', fontWeight: '900' }}>코드: {pin}</span>}
+                                            <span style={{ fontSize: '0.72rem', fontWeight: '900', color: '#ffffff', background: '#2563eb', padding: '2px 8px', borderRadius: '999px' }}>
+                                                🔍 클릭해서 크게 확대
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                            <span style={{ fontSize: '0.94rem', color: '#64748b', fontWeight: '700' }}>
+                                조건에 맞는 뉴스: <strong style={{ color: '#2563eb', fontSize: '1.1rem' }}>{filteredNewsPool.length}개</strong>
+                                {filteredNewsPool.length === 0 && ' (조건에 맞는 뉴스가 없어 전체 뉴스에서 출제됩니다)'}
+                            </span>
+                        </div>
                         <button
                             type="button"
                             onClick={handleStartGame}
@@ -1922,6 +2007,73 @@ export default function BettingOnFactGame({
                         </form>
                     </div>
                 )}
+
+                {/* 설정 화면에서도 클릭 시 대형 QR 모달 표시 */}
+                {showQrModal && joinUrl && (
+                    <div
+                        onClick={() => setShowQrModal(false)}
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            background: 'rgba(15, 23, 42, 0.78)',
+                            zIndex: 9999,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '16px',
+                            backdropFilter: 'blur(5px)'
+                        }}
+                    >
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                                background: '#ffffff',
+                                borderRadius: '26px',
+                                padding: '26px 32px',
+                                maxWidth: '470px',
+                                width: '100%',
+                                textAlign: 'center',
+                                boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '14px'
+                            }}
+                        >
+                            <div style={{ fontSize: '1.4rem', fontWeight: '950', color: '#0f172a' }}>
+                                📱 조별 모바일 배팅 QR 코드
+                            </div>
+                            <div style={{ fontSize: '0.9rem', color: '#475569', fontWeight: '700' }}>
+                                스마트폰 카메라로 스캔하면 우리 조를 선택해 바로 배팅할 수 있습니다!
+                            </div>
+                            <div style={{ padding: '18px', background: '#ffffff', border: '3px solid #3b82f6', borderRadius: '20px' }}>
+                                <QRCode value={joinUrl} size={340} />
+                            </div>
+                            {pin && (
+                                <div style={{ fontSize: '1.2rem', fontWeight: '950', color: '#2563eb', background: '#eff6ff', padding: '7px 20px', borderRadius: '999px' }}>
+                                    방 입장 코드: {pin}
+                                </div>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setShowQrModal(false)}
+                                style={{
+                                    width: '100%',
+                                    padding: '12px',
+                                    borderRadius: '14px',
+                                    border: 'none',
+                                    background: '#0f172a',
+                                    color: '#ffffff',
+                                    fontWeight: '900',
+                                    fontSize: '1rem',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                닫기
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
         );
     }
@@ -2040,7 +2192,7 @@ export default function BettingOnFactGame({
                         </div>
                     )}
 
-                    {isWideHostView && teams.length > 0 && (
+                    {teams.length > 0 && (
                         <div style={{ marginTop: '16px', textAlign: 'left' }}>
                             <TeamSettlementBoard teams={teams} isFinal />
                         </div>
@@ -2352,6 +2504,24 @@ export default function BettingOnFactGame({
 
                     {isHost && (
                         <>
+                            {joinUrl && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowQrModal(true)}
+                                    style={{
+                                        border: '1px solid rgba(56, 189, 248, 0.55)',
+                                        background: 'rgba(14, 165, 233, 0.22)',
+                                        color: '#e0f2fe',
+                                        borderRadius: '8px',
+                                        padding: '5px 10px',
+                                        fontSize: '0.8rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    📱 조별 QR
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={handleEndGameEarly}
@@ -2510,13 +2680,47 @@ export default function BettingOnFactGame({
                                     ))}
                                 </div>
 
-                                {/* 뉴스 본문 우측 하단: 상반신 남/녀 아나운서 립싱크 PIP */}
+                                {/* 뉴스 본문 우측 하단: 상반신 남/녀 아나운서 립싱크 PIP + 상시 클릭 확대 QR */}
                                 {isWideHostView && (
-                                    <NewsAnnouncerPIP
-                                        gender={announcerGender}
-                                        status={ttsStatus}
-                                        onToggle={isHost ? handleTogglePauseTts : undefined}
-                                    />
+                                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px', flexShrink: 0 }}>
+                                        {joinUrl && (
+                                            <div
+                                                onClick={() => setShowQrModal(true)}
+                                                title="클릭하면 QR 코드가 크게 확대됩니다"
+                                                style={{
+                                                    background: '#ffffff',
+                                                    border: '2px solid #3b82f6',
+                                                    borderRadius: '14px',
+                                                    padding: '8px',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    alignItems: 'center',
+                                                    gap: '4px',
+                                                    cursor: 'pointer',
+                                                    boxShadow: '0 6px 16px rgba(37, 99, 235, 0.16)',
+                                                    flexShrink: 0
+                                                }}
+                                            >
+                                                <QRCode value={joinUrl} size={94} />
+                                                <span style={{
+                                                    fontSize: '0.68rem',
+                                                    fontWeight: '950',
+                                                    color: '#ffffff',
+                                                    background: '#2563eb',
+                                                    padding: '2px 7px',
+                                                    borderRadius: '999px',
+                                                    whiteSpace: 'nowrap'
+                                                }}>
+                                                    🔍 QR 확대
+                                                </span>
+                                            </div>
+                                        )}
+                                        <NewsAnnouncerPIP
+                                            gender={announcerGender}
+                                            status={ttsStatus}
+                                            onToggle={isHost ? handleTogglePauseTts : undefined}
+                                        />
+                                    </div>
                                 )}
                             </div>
                         </div>
@@ -2613,8 +2817,36 @@ export default function BettingOnFactGame({
                             </div>
                         )}
 
-                        {/* 3. UP / DOWN 베팅 영역 */}
-                        {!isScreen && (
+                        {/* 3. UP / DOWN 베팅 영역 (모바일 참가자는 조별 실전 배팅 패널, 호스트는 간편 퀵 버튼) */}
+                        {!isScreen && !isHost && teams.length > 0 ? (
+                            <MobileTeamBetPanel
+                                teams={teams}
+                                selectedTeamId={myMobileTeamId}
+                                onSelectTeamId={(tid) => {
+                                    setMyMobileTeamId(tid);
+                                    const found = teams.find(t => t.id === tid);
+                                    if (found) {
+                                        setMobileDraftChoice(found.betChoice || null);
+                                        setMobileDraftAmount(found.betAmount > 0 ? found.betAmount : Math.min(20, found.cash));
+                                    }
+                                    setMobileEditing(false);
+                                }}
+                                draftChoice={mobileDraftChoice}
+                                onSelectDraftChoice={setMobileDraftChoice}
+                                draftAmount={mobileDraftAmount}
+                                onChangeDraftAmount={setMobileDraftAmount}
+                                onSubmitTeamBet={handleSubmitMobileTeamBet}
+                                isEditing={mobileEditing}
+                                onStartEdit={() => {
+                                    const found = teams.find(t => t.id === myMobileTeamId);
+                                    if (found) {
+                                        setMobileDraftChoice(found.betChoice);
+                                        setMobileDraftAmount(found.betAmount);
+                                    }
+                                    setMobileEditing(true);
+                                }}
+                            />
+                        ) : !isScreen && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <span style={{ fontSize: '0.88rem', fontWeight: '900', color: '#334155' }}>
@@ -2728,32 +2960,44 @@ export default function BettingOnFactGame({
                             </div>
                         )}
 
-                        {/* 5. 호스트 전용: 결과 공개 버튼 */}
-                        {isHost && (
-                            <button
-                                type="button"
-                                onClick={handleRevealResult}
-                                style={{
-                                    width: '100%',
-                                    padding: '11px',
-                                    borderRadius: '12px',
-                                    border: 'none',
-                                    background: 'linear-gradient(135deg, #0f172a 0%, #334155 100%)',
-                                    color: '#ffffff',
-                                    fontSize: '0.98rem',
-                                    fontWeight: '950',
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '7px',
-                                    boxShadow: '0 6px 16px rgba(15, 23, 42, 0.22)'
-                                }}
-                            >
-                                <BarChart3 size={20} />
-                                <span>실제 주가 결과 확인하기 👉</span>
-                            </button>
-                        )}
+                        {/* 5. 호스트 전용: 결과 공개 버튼 (모든 조 배팅 완료 시 초록 강조!) */}
+                        {isHost && (() => {
+                            const doneCnt = teams.filter(t => t.betSubmitted).length;
+                            const allDone = teams.length > 0 && doneCnt === teams.length;
+                            return (
+                                <button
+                                    type="button"
+                                    onClick={handleRevealResult}
+                                    style={{
+                                        width: '100%',
+                                        padding: '11px',
+                                        borderRadius: '12px',
+                                        border: allDone ? '2px solid #86efac' : 'none',
+                                        background: allDone
+                                            ? 'linear-gradient(135deg, #16a34a 0%, #059669 100%)'
+                                            : 'linear-gradient(135deg, #0f172a 0%, #334155 100%)',
+                                        color: '#ffffff',
+                                        fontSize: '0.96rem',
+                                        fontWeight: '950',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: '7px',
+                                        boxShadow: allDone
+                                            ? '0 8px 22px rgba(22, 163, 74, 0.38)'
+                                            : '0 6px 16px rgba(15, 23, 42, 0.22)'
+                                    }}
+                                >
+                                    <BarChart3 size={20} />
+                                    <span>
+                                        {allDone
+                                            ? `🎉 모든 조 배팅 완료! (${doneCnt}/${teams.length}조) 결과 확인하기 👉`
+                                            : `실제 주가 결과 확인하기 (배팅 ${doneCnt}/${teams.length}조) 👉`}
+                                    </span>
+                                </button>
+                            );
+                        })()}
                     </div>
                 </div>
             )}
@@ -3019,10 +3263,79 @@ export default function BettingOnFactGame({
                 </div>
             )}
 
-            {/* 결과 화면 하단: 조별 정산 & 실시간 순자산 순위표 */}
-            {phase === 'result' && isWideHostView && teams.length > 0 && (
+            {/* 결과 화면 하단: 조별 정산 & 실시간 순자산 순위표 (호스트·스크린·모바일 모두 표시) */}
+            {phase === 'result' && teams.length > 0 && (
                 <div style={{ marginTop: '14px' }}>
                     <TeamSettlementBoard teams={teams} />
+                </div>
+            )}
+
+            {/* 호스트 전용: 조별 모바일 배팅 QR 코드 팝업 모달 */}
+            {showQrModal && joinUrl && (
+                <div
+                    onClick={() => setShowQrModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.72)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px',
+                        backdropFilter: 'blur(4px)'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            background: '#ffffff',
+                            borderRadius: '26px',
+                            padding: '26px 32px',
+                            maxWidth: '470px',
+                            width: '100%',
+                            textAlign: 'center',
+                            boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '14px'
+                        }}
+                    >
+                        <div style={{ fontSize: '1.4rem', fontWeight: '950', color: '#0f172a' }}>
+                            📱 조별 모바일 배팅 QR 코드
+                        </div>
+                        <div style={{ fontSize: '0.9rem', color: '#475569', fontWeight: '700' }}>
+                            각 조 대표가 스마트폰으로 QR을 스캔한 뒤<br />
+                            우리 조를 선택해 직접 배팅할 수 있습니다!
+                        </div>
+                        <div style={{ padding: '18px', background: '#ffffff', border: '3px solid #3b82f6', borderRadius: '20px' }}>
+                            <QRCode value={joinUrl} size={340} />
+                        </div>
+                        {pin && (
+                            <div style={{ fontSize: '1.05rem', fontWeight: '950', color: '#2563eb', background: '#eff6ff', padding: '6px 16px', borderRadius: '999px' }}>
+                                방 입장 코드: {pin}
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setShowQrModal(false)}
+                            style={{
+                                width: '100%',
+                                padding: '11px',
+                                borderRadius: '12px',
+                                border: 'none',
+                                background: '#0f172a',
+                                color: '#ffffff',
+                                fontWeight: '900',
+                                fontSize: '0.96rem',
+                                cursor: 'pointer',
+                                marginTop: '4px'
+                            }}
+                        >
+                            닫기
+                        </button>
+                    </div>
                 </div>
             )}
         </div>

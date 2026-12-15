@@ -176,7 +176,7 @@ function createInitialOthelloBoard() {
     return b;
 }
 
-export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate, spectateData = null }) {
     const [board, setBoard] = useState(createInitialOthelloBoard);
     const [isBlack, setIsBlack] = useState(true);
     const [playMode, setPlayMode] = useState('1p'); // '1p' | '2p'
@@ -347,7 +347,8 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
                 statusText: `⚫${blackCnt} : ⚪${whiteCnt} (${pieces}/36칸 착수)`,
                 progressPct: Math.min(100, Math.round((pieces / 36) * 100)),
                 blackCnt,
-                whiteCnt
+                whiteCnt,
+                boardSnapshot: { board: nextBoard, isBlack: !st.isBlack, winnerText: null }
             }
         });
 
@@ -403,9 +404,11 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
         setCursor2({ r: 3, c: 3 });
     };
 
-    const blackCnt = board.filter(c => c === '⚫').length;
-    const whiteCnt = board.filter(c => c === '⚪').length;
-    const validSet = new Set(getValidOthelloMoves(board, isBlack ? '⚫' : '⚪').map(m => m.idx));
+    const viewBoard = spectateData?.board || board;
+    const viewIsBlack = spectateData ? Boolean(spectateData.isBlack) : isBlack;
+    const blackCnt = viewBoard.filter(c => c === '⚫').length;
+    const whiteCnt = viewBoard.filter(c => c === '⚪').length;
+    const validSet = new Set(spectateData ? [] : getValidOthelloMoves(viewBoard, viewIsBlack ? '⚫' : '⚪').map(m => m.idx));
 
     return (
         <div style={{ padding: '0.5rem', userSelect: 'none' }}>
@@ -434,7 +437,7 @@ export function OthelloGame({ socket, pin, nickname, groupId, baseScore = 0, onS
                 onP2Action={() => clickCell(cursor2.r * 6 + cursor2.c, 2)}
             >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '4px', background: '#16a34a', padding: '8px', borderRadius: '12px', border: '3px solid #14532d' }}>
-                {board.map((cell, idx) => {
+                {viewBoard.map((cell, idx) => {
                     const r = Math.floor(idx / 6);
                     const c = idx % 6;
                     const isCur1 = !winnerText && cursor1.r === r && cursor1.c === c;
@@ -484,7 +487,7 @@ function createInitialJanggiBoard() {
     return b;
 }
 
-export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate, spectateData = null }) {
     const [board, setBoard] = useState(createInitialJanggiBoard);
     const [selectedPiece, setSelectedPiece] = useState(null);
     const [isP1Turn, setIsP1Turn] = useState(true); // true: 楚(1P/파랑), false: 漢(2P/AI/빨강)
@@ -628,7 +631,8 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
                 gameData: {
                     statusText: captured ? `⚔️ ${movedPiece} → ${captured} 포획! (${nextMoves}수)` : `♟️ ${movedPiece} 이동 (${nextMoves}수)`,
                     progressPct: Math.min(100, nextMoves * 10),
-                    moves: nextMoves
+                    moves: nextMoves,
+                    boardSnapshot: { board: nextBoard, isP1Turn: !st.isP1Turn }
                 }
             });
 
@@ -685,6 +689,7 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
         setCursor2({ r: 0, c: 2 });
     };
 
+    const viewBoard = spectateData?.board || board;
     return (
         <div style={{ padding: '0.5rem', userSelect: 'none' }}>
             <ModeToggleBar
@@ -707,7 +712,7 @@ export function JanggiGame({ socket, pin, nickname, groupId, baseScore = 0, onSc
                 onP2Action={() => handleCellClick(cursor2.r * 5 + cursor2.c, 2)}
             >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', background: '#ffe4b5', padding: '6px', borderRadius: '12px', border: '3px solid #8b4513' }}>
-                {board.map((cell, idx) => {
+                {viewBoard.map((cell, idx) => {
                     const r = Math.floor(idx / 5), c = idx % 5;
                     const isSel = selectedPiece === idx;
                     const isCur1 = !winnerText && cursor1.r === r && cursor1.c === c;
@@ -760,7 +765,7 @@ function createInitialChessBoard() {
     return b;
 }
 
-export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate }) {
+export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onScoreUpdate, spectateData = null }) {
     const [board, setBoard] = useState(createInitialChessBoard);
     const [selectedPiece, setSelectedPiece] = useState(null);
     const [isP1Turn, setIsP1Turn] = useState(true); // true: 1P 백(♔♖♘), false: 2P/AI 흑(♚♜♞)
@@ -903,7 +908,8 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 gameData: {
                     statusText: captured ? `⚔️ ${movedPiece} → ${captured} 포획! (${nextMoves}수)` : `♟️ ${movedPiece} 이동 (${nextMoves}수)`,
                     progressPct: Math.min(100, nextMoves * 10),
-                    moves: nextMoves
+                    moves: nextMoves,
+                    boardSnapshot: { board: nextBoard, isP1Turn: !st.isP1Turn }
                 }
             });
 
@@ -960,6 +966,7 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
         setCursor2({ r: 0, c: 2 });
     };
 
+    const viewBoard = spectateData?.board || board;
     return (
         <div style={{ padding: '0.5rem', userSelect: 'none' }}>
             <ModeToggleBar
@@ -982,7 +989,7 @@ export function ChessGame({ socket, pin, nickname, groupId, baseScore = 0, onSco
                 onP2Action={() => handleCellClick(cursor2.r * 5 + cursor2.c, 2)}
             >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '2px', background: '#e2e8f0', padding: '4px', borderRadius: '12px', border: '3px solid #475569' }}>
-                {board.map((cell, idx) => {
+                {viewBoard.map((cell, idx) => {
                     const r = Math.floor(idx / 5), c = idx % 5;
                     const isDark = (r + c) % 2 === 1;
                     const isSel = selectedPiece === idx;

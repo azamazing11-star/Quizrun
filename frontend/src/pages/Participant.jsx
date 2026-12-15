@@ -120,8 +120,8 @@ export default function Participant({ socket }) {
     };
 
     // --- MULTIPLAYER GAME STATES ---
-    const [isGame, setIsGame] = useState(Boolean(sessionStorage.getItem('quizrun_game_id')));
-    const [gameId, setGameId] = useState(sessionStorage.getItem('quizrun_game_id') || '');
+    const [isGame, setIsGame] = useState(Boolean(new URLSearchParams(window.location.search).get('game') || sessionStorage.getItem('quizrun_game_id')));
+    const [gameId, setGameId] = useState(new URLSearchParams(window.location.search).get('game') || sessionStorage.getItem('quizrun_game_id') || '');
     const [gameTimeLeft, setGameTimeLeft] = useState(15);
 
     useEffect(() => {
@@ -180,9 +180,9 @@ export default function Participant({ socket }) {
                     if (res.groupId !== undefined && res.groupId !== null) {
                         setGroupId(res.groupId);
                     }
-                    if (res.isGame || res.gameId) {
+                    if (new URLSearchParams(window.location.search).get('game') || res.isGame || res.gameId) {
                         setIsGame(true);
-                        const gid = res.gameId || 'stock_game';
+                        const gid = new URLSearchParams(window.location.search).get('game') || res.gameId || '';
                         setGameId(gid);
                         try {
                             localStorage.setItem('quizrun_game_id', gid);
@@ -295,9 +295,9 @@ export default function Participant({ socket }) {
                         }
                         if (res.myScore !== undefined) setMyScore(res.myScore);
                         if (res.groupId !== undefined && res.groupId !== null) setGroupId(res.groupId);
-                        if (res.isGame || res.gameId) {
+                        if (new URLSearchParams(window.location.search).get('game') || res.isGame || res.gameId) {
                             setIsGame(true);
-                            if (res.gameId) setGameId(res.gameId);
+                            const nextGid = new URLSearchParams(window.location.search).get('game') || res.gameId; if (nextGid) { setGameId(nextGid); try { sessionStorage.setItem('quizrun_game_id', nextGid); localStorage.setItem('quizrun_game_id', nextGid); } catch (e) {} }
                             setGameState('game_active');
                         } else if (res.roomState) {
                             setGameState(res.roomState === 'lobby' ? 'waiting' : res.roomState);
@@ -770,9 +770,9 @@ export default function Participant({ socket }) {
                     if (res.groupId !== undefined && res.groupId !== null) {
                         setGroupId(res.groupId);
                     }
-                    if (res.isGame || res.gameId) {
+                    if (new URLSearchParams(window.location.search).get('game') || res.isGame || res.gameId) {
                         setIsGame(true);
-                        if (res.gameId) setGameId(res.gameId);
+                        const nextGid = new URLSearchParams(window.location.search).get('game') || res.gameId; if (nextGid) { setGameId(nextGid); try { sessionStorage.setItem('quizrun_game_id', nextGid); localStorage.setItem('quizrun_game_id', nextGid); } catch (e) {} }
                         setGameState('game_active');
                     } else if (res.isBuzzerMode) {
                         setGameState(res.groupId ? 'waiting' : 'select_join_type');
