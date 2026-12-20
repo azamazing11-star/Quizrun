@@ -1772,7 +1772,7 @@ io.on('connection', (socket) => {
       room.eliminatedOptions = [];
       room.questionStats = {};
       room.questionStartedAt = Date.now();
-      room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; p.streak = 0; });
+      room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; p.streak = 0; p.maxStreak = 0; p.totalSpeedBonus = 0; p.lateGain = 0; });
 
       const currentQ = room.quiz.questions[0];
       if (!currentQ) return; // Guard: no questions in this room
@@ -2269,6 +2269,11 @@ io.on('connection', (socket) => {
             }
             totalAward = awardPoints + streakBonus + speedBonus;
             participant.score += totalAward;
+            participant.maxStreak = Math.max(Number(participant.maxStreak) || 0, participant.streak || 0);
+            participant.totalSpeedBonus = (Number(participant.totalSpeedBonus) || 0) + speedBonus;
+            if (totalQs > 0 && (totalQs - room.currentQuestionIndex) <= 3) {
+              participant.lateGain = (Number(participant.lateGain) || 0) + totalAward;
+            }
             const gid = participant.groupId;
             if (gid) {
               if (!room.groupScores[gid]) room.groupScores[gid] = 0;
@@ -2749,6 +2754,66 @@ io.on('connection', (socket) => {
     io.to(cleanPin).emit('room:speedBonusModeUpdate', { enabled: room.speedBonusMode });
   });
 
+  // --- CLASSROOM 3-SECOND QUICK POLL (OX / 4-CHOICE) ---
+  socket.on('host:startQuickPoll', ({ pin, type = 'ox', question = '' }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) return;
+    const options = type === '4choice'
+      ? ['① 1번', '② 2번', '③ 3번', '④ 4번']
+      : ['⭕ O (찬성/맞다)', '❌ X (반대/아니다)'];
+    room.quickPoll = {
+      active: true,
+      type,
+      question: String(question || '').trim() || (type === '4choice' ? '즉석 4지선다 투표!' : '즉석 OX 투표!'),
+      options,
+      votes: {}, // { [voterKey]: optionIndex }
+      startedAt: Date.now()
+    };
+    const counts = options.map((_, i) => Object.values(room.quickPoll.votes).filter(v => v === i).length);
+    io.to(cleanPin).emit('room:quickPollUpdate', {
+      ...room.quickPoll,
+      counts,
+      totalVotes: 0
+    });
+  });
+
+  socket.on('host:endQuickPoll', ({ pin }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room || !room.quickPoll) return;
+    room.quickPoll.active = false;
+    const counts = room.quickPoll.options.map((_, i) => Object.values(room.quickPoll.votes).filter(v => v === i).length);
+    io.to(cleanPin).emit('room:quickPollUpdate', {
+      ...room.quickPoll,
+      counts,
+      totalVotes: Object.keys(room.quickPoll.votes).length
+    });
+  });
+
+  socket.on('participant:voteQuickPoll', ({ pin, optionIndex, nickname }, callback) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room || !room.quickPoll || !room.quickPoll.active) {
+      if (callback) callback({ success: false });
+      return;
+    }
+    const idx = Number(optionIndex);
+    if (isNaN(idx) || idx < 0 || idx >= room.quickPoll.options.length) {
+      if (callback) callback({ success: false });
+      return;
+    }
+    const voterKey = String(nickname || socket.id).trim();
+    room.quickPoll.votes[voterKey] = idx;
+    const counts = room.quickPoll.options.map((_, i) => Object.values(room.quickPoll.votes).filter(v => v === i).length);
+    io.to(cleanPin).emit('room:quickPollUpdate', {
+      ...room.quickPoll,
+      counts,
+      totalVotes: Object.keys(room.quickPoll.votes).length
+    });
+    if (callback) callback({ success: true, optionIndex: idx });
+  });
+
   // --- CHANCE CARDS / COMEBACK ITEMS ---
   socket.on('host:triggerChanceCard', ({ pin, cardType }, callback) => {
     const cleanPin = String(pin || '').trim();
@@ -2790,6 +2855,7 @@ io.on('connection', (socket) => {
       const recipients = sortedAsc.slice(0, halfCount);
       recipients.forEach(p => {
         p.score = (Number(p.score) || 0) + 50;
+        p.lateGain = (Number(p.lateGain) || 0) + 50;
       });
       payload.bonus = 50;
       payload.recipients = recipients.map(r => r.nickname);

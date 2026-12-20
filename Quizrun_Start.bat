@@ -62,9 +62,9 @@ for /f "tokens=5" %%a in ('netstat -ano 2^>nul ^| findstr ":5173" ^| findstr "LI
 
 ping 127.0.0.1 -n 2 >nul
 
-:: Start Unified Production Server on port 5173
-echo Starting Unified High-Speed Server on port 5173...
-start "Quizrun High-Speed Server" cmd /k "cd /d "%~dp0backend" && node server.js"
+:: Start Unified Production Server on port 5173 (with --watch for automatic reload on code updates)
+echo Starting Unified High-Speed Server on port 5173 (Auto-Reload ON)...
+start "Quizrun High-Speed Server" cmd /k "cd /d "%~dp0backend" && node --watch server.js"
 
 echo.
 echo Waiting for server to initialize...

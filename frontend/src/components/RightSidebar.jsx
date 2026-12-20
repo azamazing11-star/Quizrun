@@ -238,6 +238,85 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
     const [rouletteWinner, setRouletteWinner] = useState(null);
     const [rouletteBonusGiven, setRouletteBonusGiven] = useState(false);
 
+    // Feature #2: Classroom 3-Second Quick Poll states
+    const [showPollModal, setShowPollModal] = useState(false);
+    const [pollQuestionInput, setPollQuestionInput] = useState('');
+    const [pollType, setPollType] = useState('ox'); // 'ox' | '4choice'
+    const [activePoll, setActivePoll] = useState(null);
+
+    // Feature #3: Classroom Big Countdown Timer & Attention Bell states
+    const [showBigTimerModal, setShowBigTimerModal] = useState(false);
+    const [bigTimerTotal, setBigTimerTotal] = useState(180);
+    const [bigTimerLeft, setBigTimerLeft] = useState(180);
+    const [bigTimerRunning, setBigTimerRunning] = useState(false);
+    const [showAttentionFlash, setShowAttentionFlash] = useState(false);
+
+    useEffect(() => {
+        if (!socket) return;
+        const onPollUpdate = (poll) => {
+            if (poll) setActivePoll(poll);
+        };
+        socket.on('room:quickPollUpdate', onPollUpdate);
+        return () => socket.off('room:quickPollUpdate', onPollUpdate);
+    }, [socket]);
+
+    useEffect(() => {
+        if (!bigTimerRunning) return;
+        if (bigTimerLeft <= 0) {
+            setBigTimerRunning(false);
+            try { playSound('fanfare'); } catch (e) {}
+            return;
+        }
+        const id = setInterval(() => {
+            setBigTimerLeft(prev => {
+                if (prev <= 11 && prev > 1) {
+                    try { playSound('tick'); } catch (e) {}
+                }
+                return Math.max(0, prev - 1);
+            });
+        }, 1000);
+        return () => clearInterval(id);
+    }, [bigTimerRunning, bigTimerLeft]);
+
+    const triggerAttentionBell = () => {
+        try { playSound('attention_bell'); } catch (e) {}
+        setShowAttentionFlash(true);
+        setTimeout(() => setShowAttentionFlash(false), 3200);
+    };
+
+    const handleStartQuickPoll = (selectedType) => {
+        const typeToUse = selectedType || pollType;
+        setPollType(typeToUse);
+        if (socket && onlinePin) {
+            socket.emit('host:startQuickPoll', {
+                pin: String(onlinePin).trim(),
+                type: typeToUse,
+                question: pollQuestionInput.trim()
+            });
+        } else {
+            const options = typeToUse === '4choice'
+                ? ['① 1번', '② 2번', '③ 3번', '④ 4번']
+                : ['⭕ O (찬성/맞다)', '❌ X (반대/아니다)'];
+            setActivePoll({
+                active: true,
+                type: typeToUse,
+                question: pollQuestionInput.trim() || (typeToUse === '4choice' ? '즉석 4지선다 투표!' : '즉석 OX 투표!'),
+                options,
+                counts: options.map(() => 0),
+                totalVotes: 0
+            });
+        }
+        try { playSound('reveal'); } catch (e) {}
+    };
+
+    const handleEndQuickPoll = () => {
+        if (socket && onlinePin) {
+            socket.emit('host:endQuickPoll', { pin: String(onlinePin).trim() });
+        }
+        setActivePoll(prev => prev ? { ...prev, active: false } : null);
+        try { playSound('correct'); } catch (e) {}
+    };
+
     const startPresenterRoulette = () => {
         const pool = realParticipants.length > 0
             ? realParticipants.map(p => ({ label: String(p.num), rawNum: p.rawNum, isOnline: p.isOnline }))
@@ -1576,25 +1655,57 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                             border: '1px solid #e2e8f0',
                             marginBottom: '4px'
                         }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
-                                <span style={{ fontSize: '0.72rem', fontWeight: '900', color: '#475569' }}>🔊 교실 효과음</span>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px', marginBottom: '2px' }}>
                                 <button
                                     type="button"
                                     onClick={startPresenterRoulette}
                                     style={{
-                                        padding: '3px 9px',
+                                        padding: '5px 4px',
                                         borderRadius: '8px',
                                         border: 'none',
                                         background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
                                         color: 'white',
-                                        fontSize: '0.72rem',
+                                        fontSize: '0.71rem',
                                         fontWeight: '900',
-                                        cursor: 'pointer',
-                                        boxShadow: '0 2px 6px rgba(139, 92, 246, 0.25)'
+                                        cursor: 'pointer'
                                     }}
                                     title="접속 중인 학생 중에서 발표자를 랜덤으로 뽑습니다"
                                 >
-                                    🎡 발표자 뽑기
+                                    🎡 발표자
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPollModal(true)}
+                                    style={{
+                                        padding: '5px 4px',
+                                        borderRadius: '8px',
+                                        border: 'none',
+                                        background: activePoll?.active ? 'linear-gradient(135deg, #10b981, #059669)' : 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                                        color: 'white',
+                                        fontSize: '0.71rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                    title="학생 스마트폰으로 3초 즉석 OX/4지선다 투표를 보냅니다"
+                                >
+                                    🗳️ {activePoll?.active ? '투표중' : '즉석투표'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowBigTimerModal(true)}
+                                    style={{
+                                        padding: '5px 4px',
+                                        borderRadius: '8px',
+                                        border: 'none',
+                                        background: bigTimerRunning ? 'linear-gradient(135deg, #f97316, #dc2626)' : 'linear-gradient(135deg, #f59e0b, #d97706)',
+                                        color: 'white',
+                                        fontSize: '0.71rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                    title="빔프로젝터용 대형 수업 타이머와 조용히 집중 벨을 엽니다"
+                                >
+                                    ⏰ {bigTimerRunning ? `${Math.floor(bigTimerLeft / 60)}:${String(bigTimerLeft % 60).padStart(2, '0')}` : '타이머·벨'}
                                 </button>
                             </div>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' }}>
@@ -1999,6 +2110,385 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                 </div>
                             )}
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Classroom 3-Second Quick Poll Modal */}
+            {showPollModal && (
+                <div
+                    onClick={() => setShowPollModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.7)',
+                        backdropFilter: 'blur(6px)',
+                        zIndex: 99999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '500px',
+                            background: 'white',
+                            borderRadius: '26px',
+                            padding: '24px',
+                            boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+                            border: '2px solid #bfdbfe',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '14px'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '900', color: '#1d4ed8' }}>
+                                🗳️ 교실 3초 즉석 투표
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowPollModal(false)}
+                                style={{ background: '#f1f5f9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', fontWeight: '900', color: '#475569' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        <input
+                            type="text"
+                            value={pollQuestionInput}
+                            onChange={(e) => setPollQuestionInput(e.target.value)}
+                            placeholder="질문 입력 (비워두면 말로 질문하고 바로 투표 시작!)"
+                            style={{
+                                width: '100%',
+                                padding: '10px 14px',
+                                borderRadius: '12px',
+                                border: '1.5px solid #cbd5e1',
+                                fontSize: '0.92rem',
+                                fontWeight: '700',
+                                boxSizing: 'border-box'
+                            }}
+                        />
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <button
+                                type="button"
+                                onClick={() => handleStartQuickPoll('ox')}
+                                style={{
+                                    padding: '12px 10px',
+                                    borderRadius: '14px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                                    color: 'white',
+                                    fontWeight: '900',
+                                    fontSize: '0.95rem',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                ⭕❌ OX 투표 바로 시작
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleStartQuickPoll('4choice')}
+                                style={{
+                                    padding: '12px 10px',
+                                    borderRadius: '14px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                                    color: 'white',
+                                    fontWeight: '900',
+                                    fontSize: '0.95rem',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                ①②③④ 4지선다 시작
+                            </button>
+                        </div>
+
+                        {activePoll && (
+                            <div style={{
+                                padding: '16px',
+                                borderRadius: '18px',
+                                background: '#f8fafc',
+                                border: activePoll.active ? '2px solid #10b981' : '1.5px solid #cbd5e1',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '10px'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ fontWeight: '900', fontSize: '1rem', color: '#0f172a' }}>{activePoll.question}</span>
+                                    <span style={{
+                                        fontSize: '0.78rem',
+                                        fontWeight: '900',
+                                        padding: '3px 10px',
+                                        borderRadius: '10px',
+                                        background: activePoll.active ? '#dcfce7' : '#e2e8f0',
+                                        color: activePoll.active ? '#15803d' : '#475569'
+                                    }}>
+                                        {activePoll.active ? `🟢 투표 진행 중 (${activePoll.totalVotes || 0}명)` : `🏁 마감됨 (${activePoll.totalVotes || 0}명)`}
+                                    </span>
+                                </div>
+
+                                {(activePoll.options || []).map((opt, idx) => {
+                                    const count = (activePoll.counts && activePoll.counts[idx]) || 0;
+                                    const total = activePoll.totalVotes || 0;
+                                    const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+                                    const barColors = activePoll.type === 'ox'
+                                        ? ['#10b981', '#ef4444']
+                                        : ['#ef4444', '#3b82f6', '#10b981', '#f59e0b'];
+                                    return (
+                                        <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', fontWeight: '800', color: '#334155' }}>
+                                                <span>{opt}</span>
+                                                <span style={{ color: barColors[idx % barColors.length] }}>{count}표 ({pct}%)</span>
+                                            </div>
+                                            <div style={{ width: '100%', height: '14px', background: '#e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
+                                                <div style={{
+                                                    width: `${pct}%`,
+                                                    height: '100%',
+                                                    background: barColors[idx % barColors.length],
+                                                    borderRadius: '8px',
+                                                    transition: 'width 0.35s ease'
+                                                }} />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+
+                                {activePoll.active && (
+                                    <button
+                                        type="button"
+                                        onClick={handleEndQuickPoll}
+                                        style={{
+                                            marginTop: '4px',
+                                            padding: '9px 14px',
+                                            borderRadius: '12px',
+                                            border: 'none',
+                                            background: '#ef4444',
+                                            color: 'white',
+                                            fontWeight: '900',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        🏁 투표 마감하기 (학생 화면 닫기)
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* Classroom Big Countdown Timer & Attention Bell Modal */}
+            {showBigTimerModal && (
+                <div
+                    onClick={() => setShowBigTimerModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.82)',
+                        backdropFilter: 'blur(8px)',
+                        zIndex: 99999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '560px',
+                            background: 'white',
+                            borderRadius: '28px',
+                            padding: '28px 24px',
+                            textAlign: 'center',
+                            boxShadow: '0 25px 60px rgba(0,0,0,0.45)',
+                            border: bigTimerRunning && bigTimerLeft <= 10 ? '3px solid #ef4444' : '2px solid #fde68a'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                            <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '900', color: '#b45309' }}>
+                                ⏰ 수업용 대형 타이머 & 집중 벨
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowBigTimerModal(false)}
+                                style={{ background: '#f1f5f9', border: 'none', borderRadius: '50%', width: '34px', height: '34px', cursor: 'pointer', fontWeight: '900', color: '#475569' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {/* Attention Bell Button */}
+                        <button
+                            type="button"
+                            onClick={triggerAttentionBell}
+                            style={{
+                                width: '100%',
+                                padding: '12px 16px',
+                                borderRadius: '16px',
+                                border: 'none',
+                                background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)',
+                                color: 'white',
+                                fontWeight: '950',
+                                fontSize: '1.05rem',
+                                cursor: 'pointer',
+                                marginBottom: '16px',
+                                boxShadow: '0 6px 18px rgba(234, 88, 12, 0.35)'
+                            }}
+                        >
+                            🔔 집중 벨 울리기 ("조용히! 선생님을 봐주세요!")
+                        </button>
+
+                        {/* Giant Digital Clock */}
+                        <div style={{
+                            padding: '24px 16px',
+                            borderRadius: '22px',
+                            background: bigTimerLeft <= 10 && bigTimerRunning ? '#fef2f2' : '#0f172a',
+                            color: bigTimerLeft <= 10 && bigTimerRunning ? '#dc2626' : '#ffffff',
+                            marginBottom: '14px',
+                            border: bigTimerLeft <= 10 && bigTimerRunning ? '3px solid #ef4444' : 'none'
+                        }}>
+                            <div style={{ fontFamily: 'monospace', fontSize: '5.2rem', fontWeight: '950', lineHeight: 1, letterSpacing: '3px' }}>
+                                {String(Math.floor(bigTimerLeft / 60)).padStart(2, '0')}:{String(bigTimerLeft % 60).padStart(2, '0')}
+                            </div>
+                            <div style={{ width: '100%', height: '10px', background: 'rgba(255,255,255,0.2)', borderRadius: '6px', overflow: 'hidden', marginTop: '16px' }}>
+                                <div style={{
+                                    width: `${bigTimerTotal > 0 ? Math.round((bigTimerLeft / bigTimerTotal) * 100) : 0}%`,
+                                    height: '100%',
+                                    background: bigTimerLeft <= 10 ? '#ef4444' : '#38bdf8',
+                                    transition: 'width 0.4s linear'
+                                }} />
+                            </div>
+                        </div>
+
+                        {/* Quick Presets */}
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                            {[
+                                { label: '30초', sec: 30 },
+                                { label: '1분', sec: 60 },
+                                { label: '2분', sec: 120 },
+                                { label: '3분', sec: 180 },
+                                { label: '5분', sec: 300 },
+                                { label: '10분', sec: 600 }
+                            ].map(p => (
+                                <button
+                                    key={p.sec}
+                                    type="button"
+                                    onClick={() => {
+                                        setBigTimerRunning(false);
+                                        setBigTimerTotal(p.sec);
+                                        setBigTimerLeft(p.sec);
+                                    }}
+                                    style={{
+                                        padding: '6px 12px',
+                                        borderRadius: '10px',
+                                        border: bigTimerTotal === p.sec ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                                        background: bigTimerTotal === p.sec ? '#eff6ff' : '#f8fafc',
+                                        color: bigTimerTotal === p.sec ? '#1d4ed8' : '#334155',
+                                        fontWeight: '800',
+                                        fontSize: '0.84rem',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    {p.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Start / Pause / +30s / Reset */}
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (bigTimerLeft <= 0) setBigTimerLeft(bigTimerTotal);
+                                    setBigTimerRunning(prev => !prev);
+                                }}
+                                style={{
+                                    flex: 1.5,
+                                    padding: '12px 16px',
+                                    borderRadius: '14px',
+                                    border: 'none',
+                                    background: bigTimerRunning ? '#f59e0b' : '#2563eb',
+                                    color: 'white',
+                                    fontWeight: '900',
+                                    fontSize: '1.05rem',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                {bigTimerRunning ? '⏸ 일시정지' : '▶ 타이머 시작'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setBigTimerTotal(prev => prev + 30);
+                                    setBigTimerLeft(prev => prev + 30);
+                                }}
+                                style={{
+                                    padding: '12px 14px',
+                                    borderRadius: '14px',
+                                    border: '1.5px solid #cbd5e1',
+                                    background: 'white',
+                                    color: '#334155',
+                                    fontWeight: '900',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                +30초
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setBigTimerRunning(false);
+                                    setBigTimerLeft(bigTimerTotal);
+                                }}
+                                style={{
+                                    padding: '12px 14px',
+                                    borderRadius: '14px',
+                                    border: '1.5px solid #cbd5e1',
+                                    background: '#f8fafc',
+                                    color: '#475569',
+                                    fontWeight: '800',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                ↺ 초기화
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Full-screen Attention Bell Flash Overlay */}
+            {showAttentionFlash && (
+                <div
+                    onClick={() => setShowAttentionFlash(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(234, 88, 12, 0.92)',
+                        zIndex: 100000,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: 'white',
+                        textAlign: 'center',
+                        cursor: 'pointer'
+                    }}
+                >
+                    <div style={{ fontSize: '6rem', marginBottom: '12px' }}>🔔</div>
+                    <div style={{ fontSize: '3.2rem', fontWeight: '950', letterSpacing: '-1px' }}>
+                        잠시 주목해 주세요!
+                    </div>
+                    <div style={{ fontSize: '1.5rem', fontWeight: '800', opacity: 0.95, marginTop: '10px' }}>
+                        🤫 이야기를 멈추고 선생님을 봐주세요
                     </div>
                 </div>
             )}

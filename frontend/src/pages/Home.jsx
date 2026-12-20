@@ -139,8 +139,7 @@ export default function Home({ socket }) {
         setBeanengLoading(true);
         setBeanengError('');
         try {
-            const backendBase = `http://${window.location.hostname}:3001`;
-            const res = await fetch(`${backendBase}/api/beaneng/sets`);
+            const res = await fetch(`/api/beaneng/sets`);
             const data = await res.json();
             if (!res.ok || !data.success) {
                 throw new Error(data.message || '영어콩 단어장을 불러오지 못했습니다.');
@@ -163,8 +162,7 @@ export default function Home({ socket }) {
         setBeanengLoading(true);
         setBeanengError('');
         try {
-            const backendBase = `http://${window.location.hostname}:3001`;
-            const url = `${backendBase}/api/beaneng/quiz?setName=${encodeURIComponent(chosen)}&count=${beanengCount}&mode=${beanengMode}`;
+            const url = `/api/beaneng/quiz?setName=${encodeURIComponent(chosen)}&count=${beanengCount}&mode=${beanengMode}`;
             const res = await fetch(url);
             const data = await res.json();
             if (!res.ok || !data.success || !data.quiz) {

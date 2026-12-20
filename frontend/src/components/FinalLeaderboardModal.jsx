@@ -109,6 +109,40 @@ export default function FinalLeaderboardModal({
             .slice(0, 3)
         : [];
 
+    // Automatic Special Award Badges (Streak King, Speed King, Comeback King, Dark Horse)
+    const specialAwards = (() => {
+        if (isStockGame || sortedParticipants.length === 0) return [];
+        const list = [];
+        const topStreak = [...sortedParticipants]
+            .filter(p => (Number(p.maxStreak) || Number(p.streak) || 0) >= 2)
+            .sort((a, b) => (Number(b.maxStreak) || Number(b.streak) || 0) - (Number(a.maxStreak) || Number(a.streak) || 0))[0];
+        if (topStreak) {
+            const val = Math.max(Number(topStreak.maxStreak) || 0, Number(topStreak.streak) || 0);
+            list.push({ emoji: '🔥', title: '최고 연승왕', winner: topStreak.nickname, detail: `최대 ${val}연승!`, bg: '#fff7ed', border: '#fdba74', color: '#c2410c' });
+        }
+        const topSpeed = [...sortedParticipants]
+            .filter(p => (Number(p.totalSpeedBonus) || 0) > 0)
+            .sort((a, b) => (Number(b.totalSpeedBonus) || 0) - (Number(a.totalSpeedBonus) || 0))[0];
+        if (topSpeed) {
+            list.push({ emoji: '⚡', title: '최속 스피드왕', winner: topSpeed.nickname, detail: `스피드 +${topSpeed.totalSpeedBonus}점`, bg: '#eff6ff', border: '#93c5fd', color: '#1d4ed8' });
+        }
+        const topComeback = [...sortedParticipants]
+            .filter(p => (Number(p.lateGain) || 0) > 0)
+            .sort((a, b) => (Number(b.lateGain) || 0) - (Number(a.lateGain) || 0))[0];
+        if (topComeback) {
+            list.push({ emoji: '🚀', title: '막판 역전왕', winner: topComeback.nickname, detail: `후반 +${topComeback.lateGain}점`, bg: '#f5f3ff', border: '#c4b5fd', color: '#6d28d9' });
+        }
+        // Always celebrate an encouraging Dark Horse / Passion award if 4+ players and fewer than 3 badges
+        if (list.length < 3 && sortedParticipants.length >= 4) {
+            const fourth = sortedParticipants[3];
+            list.push({ emoji: '🌟', title: '아차상 (4위)', winner: fourth.nickname, detail: '조금만 더 하면 시상대!', bg: '#ecfdf5', border: '#6ee7b7', color: '#047857' });
+        } else if (list.length === 0 && sortedParticipants.length >= 1) {
+            const mvp = sortedParticipants[0];
+            list.push({ emoji: '🏅', title: '오늘의 MVP', winner: mvp.nickname, detail: `${(mvp.score || 0).toLocaleString()}점 달성!`, bg: '#fefce8', border: '#fde047', color: '#a16207' });
+        }
+        return list.slice(0, 3);
+    })();
+
     return (
         <div style={{
             position: 'fixed',
@@ -357,6 +391,34 @@ export default function FinalLeaderboardModal({
                                 <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#ea580c' }}>3위</span>
                             </div>
                         )}
+                    </div>
+                )}
+
+                {/* Automatic Special Award Badges */}
+                {specialAwards.length > 0 && (
+                    <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(${specialAwards.length}, 1fr)`,
+                        gap: '8px',
+                        marginBottom: '1rem'
+                    }}>
+                        {specialAwards.map((aw, idx) => (
+                            <div key={idx} style={{
+                                padding: '8px 6px',
+                                borderRadius: '14px',
+                                background: aw.bg,
+                                border: `1.5px solid ${aw.border}`,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '2px'
+                            }}>
+                                <span style={{ fontSize: '1.25rem', lineHeight: 1 }}>{aw.emoji}</span>
+                                <span style={{ fontSize: '0.72rem', fontWeight: '900', color: aw.color }}>{aw.title}</span>
+                                <span style={{ fontSize: '0.86rem', fontWeight: '950', color: '#0f172a', wordBreak: 'break-all' }}>{aw.winner}</span>
+                                <span style={{ fontSize: '0.68rem', fontWeight: '700', color: '#64748b' }}>{aw.detail}</span>
+                            </div>
+                        ))}
                     </div>
                 )}
 

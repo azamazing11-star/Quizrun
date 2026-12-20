@@ -147,6 +147,27 @@ export const playSound = (type) => {
             oscillator.stop(now + 0.09);
             break;
 
+        case 'attention_bell': {
+            oscillator.disconnect();
+            gainNode.disconnect();
+            // Clear classroom desk bell: two bright metallic chimes
+            [0, 0.28].forEach((offset) => {
+                [1046.5, 2093.0, 3135.96].forEach((freq, idx) => {
+                    const osc = audioCtx.createOscillator();
+                    const g = audioCtx.createGain();
+                    osc.connect(g);
+                    g.connect(audioCtx.destination);
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + offset);
+                    g.gain.setValueAtTime(0.32 / (idx + 1), now + offset);
+                    g.gain.exponentialRampToValueAtTime(0.0008, now + offset + 1.1);
+                    osc.start(now + offset);
+                    osc.stop(now + offset + 1.15);
+                });
+            });
+            break;
+        }
+
         case 'tick':
             oscillator.type = 'triangle';
             oscillator.frequency.setValueAtTime(920, now);

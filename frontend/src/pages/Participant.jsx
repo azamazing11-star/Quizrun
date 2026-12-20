@@ -236,6 +236,8 @@ export default function Participant({ socket }) {
     const [eliminatedOptions, setEliminatedOptions] = useState([]);
     const [chanceToast, setChanceToast] = useState(null);
     const [lastBonusInfo, setLastBonusInfo] = useState(null);
+    const [quickPoll, setQuickPoll] = useState(null);
+    const [myQuickPollVote, setMyQuickPollVote] = useState(null);
     const [currentMediaUrl, setCurrentMediaUrl] = useState('');
     const [currentMediaUrl2, setCurrentMediaUrl2] = useState('');
     const [currentDiffSpots, setCurrentDiffSpots] = useState([]);
@@ -334,6 +336,16 @@ export default function Participant({ socket }) {
 
         // Fallback for loading
         const timeout = setTimeout(() => setIsLoading(false), 5000);
+        socket.on('room:quickPollUpdate', (poll) => {
+            if (!poll) return;
+            setQuickPoll(prev => {
+                if (!prev || prev.startedAt !== poll.startedAt) {
+                    setMyQuickPollVote(null);
+                }
+                return poll.active ? poll : null;
+            });
+        });
+
         socket.on('room:chanceCard', (payload) => {
             if (!payload) return;
             if (payload.cardType === 'fifty_fifty' && Array.isArray(payload.eliminatedIndices)) {
@@ -698,6 +710,7 @@ export default function Participant({ socket }) {
             clearTimeout(timeout);
             socket.off('connect', onConnect);
             socket.off('disconnect', onDisconnect);
+            socket.off('room:quickPollUpdate');
             socket.off('room:chanceCard');
             socket.off('room:stateUpdate');
             socket.off('room:buzzed');
@@ -1090,6 +1103,81 @@ export default function Participant({ socket }) {
         return (
             <>
                 <FloatingReactions socket={socket} isMobile={true} />
+
+            {/* Classroom 3-Second Quick Poll Overlay */}
+            {quickPoll && quickPoll.active && (
+                <div style={{
+                    position: 'fixed',
+                    inset: 0,
+                    background: 'rgba(15, 23, 42, 0.78)',
+                    backdropFilter: 'blur(8px)',
+                    zIndex: 99999,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '16px'
+                }}>
+                    <div style={{
+                        width: '100%',
+                        maxWidth: '420px',
+                        background: 'white',
+                        borderRadius: '26px',
+                        padding: '24px 20px',
+                        textAlign: 'center',
+                        boxShadow: '0 25px 60px rgba(0,0,0,0.4)'
+                    }}>
+                        <div style={{ fontSize: '2.2rem', marginBottom: '4px' }}>🗳️</div>
+                        <div style={{ fontSize: '0.82rem', fontWeight: '900', color: '#2563eb', marginBottom: '4px' }}>선생님 즉석 투표</div>
+                        <h3 style={{ margin: '0 0 16px', fontSize: '1.35rem', fontWeight: '900', color: '#0f172a', wordBreak: 'keep-all' }}>
+                            {quickPoll.question}
+                        </h3>
+                        <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: '1fr 1fr',
+                            gap: '10px',
+                            marginBottom: '12px'
+                        }}>
+                            {(quickPoll.options || []).map((opt, idx) => {
+                                const colors = quickPoll.type === 'ox'
+                                    ? ['#10b981', '#ef4444']
+                                    : ['#ef4444', '#3b82f6', '#10b981', '#f59e0b'];
+                                const isSelected = myQuickPollVote === idx;
+                                return (
+                                    <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => {
+                                            setMyQuickPollVote(idx);
+                                            try { playSound('submit'); } catch (e) {}
+                                            socket.emit('participant:voteQuickPoll', { pin, optionIndex: idx, nickname });
+                                        }}
+                                        style={{
+                                            padding: quickPoll.type === 'ox' ? '22px 10px' : '16px 10px',
+                                            borderRadius: '18px',
+                                            border: isSelected ? '4px solid #0f172a' : 'none',
+                                            background: colors[idx % colors.length],
+                                            color: 'white',
+                                            fontSize: '1.1rem',
+                                            fontWeight: '900',
+                                            cursor: 'pointer',
+                                            transform: isSelected ? 'scale(1.04)' : 'none',
+                                            opacity: myQuickPollVote !== null && !isSelected ? 0.55 : 1,
+                                            boxShadow: '0 6px 14px rgba(0,0,0,0.16)'
+                                        }}
+                                    >
+                                        {opt} {isSelected ? '✓' : ''}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {myQuickPollVote !== null && (
+                            <div style={{ fontSize: '0.88rem', fontWeight: '800', color: '#059669', background: '#ecfdf5', padding: '8px', borderRadius: '12px' }}>
+                                ✅ 투표 완료! (다른 버튼을 눌러 변경할 수 있어요)
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
 
                 {/* Floating Mobile Chat Button */}
                 <button
