@@ -27,11 +27,32 @@ export function GlobalSessionProvider({ children, socket }) {
         return 0;
     });
 
+    // Detect if this window is the Sub-Monitor screen
+    const isSubScreen = typeof window !== 'undefined' && Boolean(
+        window.location.search.includes('subscreen=true') ||
+        window.name === 'QuizrunSubScreenWindow' ||
+        sessionStorage.getItem('is_subscreen') === 'true'
+    );
+
+    // Fresh browser startup: never carry over stale ghost participants/PIN from previous sessions!
+    const isFreshStartupRef = useRef(null);
+    if (isFreshStartupRef.current === null) {
+        const fresh = !isSubScreen && typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('quizrun_app_session');
+        isFreshStartupRef.current = fresh;
+        if (fresh) {
+            try {
+                sessionStorage.setItem('quizrun_app_session', 'active');
+                localStorage.removeItem('quizrun_online_participants');
+                localStorage.removeItem('quizrun_online_pin');
+                localStorage.removeItem('quizrun_active_game_session');
+                sessionStorage.removeItem('quizrun_last_host_state');
+            } catch (e) {}
+        }
+    }
+    const isFreshStartup = isFreshStartupRef.current;
+
     const [scores, setScores] = useState(() => {
-        // If this is a newly opened browser window/tab, always start scores fresh at 0
-        const isFreshStartup = typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('quizrun_app_session');
-        if (isFreshStartup && typeof sessionStorage !== 'undefined') {
-            sessionStorage.setItem('quizrun_app_session', 'active');
+        if (isFreshStartup) {
             const saved = localStorage.getItem('quizrun_global_session');
             let initialCount = 0;
             if (saved) {
@@ -60,6 +81,7 @@ export function GlobalSessionProvider({ children, socket }) {
             const urlPin = new URLSearchParams(window.location.search).get('pin');
             if (urlPin) return urlPin.trim();
         }
+        if (isFreshStartup) return '';
         return localStorage.getItem('quizrun_online_pin') || '';
     });
     const [serverIp, setServerIpState] = useState(() => {
@@ -82,6 +104,7 @@ export function GlobalSessionProvider({ children, socket }) {
         return localStorage.getItem('quizrun_cf_url') || '';
     });
     const [onlineParticipants, setOnlineParticipantsState] = useState(() => {
+        if (isFreshStartup) return [];
         try {
             const saved = localStorage.getItem('quizrun_online_participants');
             return saved ? JSON.parse(saved) : [];
@@ -89,13 +112,6 @@ export function GlobalSessionProvider({ children, socket }) {
             return [];
         }
     });
-
-    // Detect if this window is the Sub-Monitor screen
-    const isSubScreen = typeof window !== 'undefined' && Boolean(
-        window.location.search.includes('subscreen=true') ||
-        window.name === 'QuizrunSubScreenWindow' ||
-        sessionStorage.getItem('is_subscreen') === 'true'
-    );
 
     // Keep reference to current state for broadcast event handlers
     const sessionRef = useRef({
@@ -280,7 +296,7 @@ export function GlobalSessionProvider({ children, socket }) {
 
         const handleParticipantsUpdated = (list) => {
             if (Array.isArray(list)) {
-                if (list.length === 0 && sessionRef.current.onlineParticipants.length > 0) return;
+                // Always trust authoritative server list (including empty room)
                 setOnlineParticipants(list);
             }
         };
@@ -288,7 +304,7 @@ export function GlobalSessionProvider({ children, socket }) {
 
         const handleStateUpdate = (data) => {
             if (data && Array.isArray(data.participants)) {
-                if (data.participants.length === 0 && sessionRef.current.onlineParticipants.length > 0) return;
+                // Always trust authoritative server list (including empty room)
                 setOnlineParticipants(data.participants);
             }
         };

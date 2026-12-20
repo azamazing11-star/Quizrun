@@ -2103,9 +2103,17 @@ export default function Host({ socket }) {
                             height: '100%'
                         }}>
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
-                                {/* Online Mode with Participants: Show 1st, 2nd, 3rd Place Live Spectating */}
-                                {!isOffline && participants.length > 0 && gameId !== 'stock_game' && gameId !== 'betting_on_fact' && !['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) ? (
+                                {/* Online Mode with Participants: Show Live Spectating OR allow Host PC Play */}
+                                {!isOffline && participants.length > 0 && hostBoardMode !== 'pc' && gameId !== 'stock_game' && gameId !== 'betting_on_fact' && gameId !== 'nunchi_game' && gameId !== 'spot_difference' && !['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) ? (
                                     <div style={{ width: '100%', height: '100%', minHeight: '520px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '7px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', flexWrap: 'wrap' }}>
+                                            <span style={{ fontSize: '0.84rem', fontWeight: '900', color: '#1e3a8a' }}>
+                                                📺 실시간 온라인 중계 중 ({participants.length}명 참여)
+                                            </span>
+                                            <button type="button" onClick={() => setHostBoardMode('pc')} style={{ padding: '4px 10px', borderRadius: '8px', border: '1.5px solid #0f172a', background: '#0f172a', color: '#ffffff', fontSize: '0.78rem', fontWeight: '900', cursor: 'pointer' }}>
+                                                🖥️ PC에서 직접 하기
+                                            </button>
+                                        </div>
                                         {gameId === 'card_match' && (
                                             <div style={{ width: '100%', marginBottom: '4px' }}>
                                                 <CardThemeBar
@@ -2126,8 +2134,18 @@ export default function Host({ socket }) {
                                         />
                                     </div>
                                 ) : (
-                                    /* Offline Mode or Host Solo: Host Directly Plays & Controls */
+                                    /* Offline Mode or Host Solo or Host PC Play */
                                     <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact') ? '100%' : ((gameId === 'omok' || gameId === 'samok' || gameId === 'othello' || gameId === 'janggi' || gameId === 'chess' || gameId === 'minesweeper') ? '920px' : '540px') }}>
+                                        {!isOffline && participants.length > 0 && hostBoardMode === 'pc' && !['stock_game', 'betting_on_fact', 'nunchi_game', 'spot_difference', 'omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) && (
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', padding: '7px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', flexWrap: 'wrap' }}>
+                                                <span style={{ fontSize: '0.82rem', fontWeight: '900', color: '#1e3a8a' }}>
+                                                    🖥️ PC에서 직접 플레이 중 (모바일 {participants.length}명 접속)
+                                                </span>
+                                                <button type="button" onClick={() => setHostBoardMode('spectate')} style={{ padding: '4px 10px', borderRadius: '8px', border: '1.5px solid #2563eb', background: '#2563eb', color: '#ffffff', fontSize: '0.78rem', fontWeight: '900', cursor: 'pointer' }}>
+                                                    📺 온라인 중계로 돌아가기
+                                                </button>
+                                            </div>
+                                        )}
                                         {gameId === 'yutnori' && <YutnoriGame />}
                                         {gameId === 'card_match' && <CardMatchGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'rock_paper_scissors' && <RpsGame />}
