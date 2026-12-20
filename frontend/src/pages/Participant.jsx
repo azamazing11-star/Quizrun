@@ -233,6 +233,8 @@ export default function Participant({ socket }) {
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [totalQuestions, setTotalQuestions] = useState(0);
     const [currentOptions, setCurrentOptions] = useState([]);
+    const [eliminatedOptions, setEliminatedOptions] = useState([]);
+    const [chanceToast, setChanceToast] = useState(null);
     const [currentMediaUrl, setCurrentMediaUrl] = useState('');
     const [currentMediaUrl2, setCurrentMediaUrl2] = useState('');
     const [currentDiffSpots, setCurrentDiffSpots] = useState([]);
@@ -331,7 +333,19 @@ export default function Participant({ socket }) {
 
         // Fallback for loading
         const timeout = setTimeout(() => setIsLoading(false), 5000);
+        socket.on('room:chanceCard', (payload) => {
+            if (!payload) return;
+            if (payload.cardType === 'fifty_fifty' && Array.isArray(payload.eliminatedIndices)) {
+                setEliminatedOptions(payload.eliminatedIndices);
+            }
+            setChanceToast(payload);
+            setTimeout(() => setChanceToast(prev => (prev && prev.timestamp === payload.timestamp ? null : prev)), 4000);
+        });
+
         socket.on('room:stateUpdate', (data) => {
+            if (data && data.state === 'question') {
+                setEliminatedOptions([]);
+            }
             if (data.participants && Array.isArray(data.participants)) {
                 const myClientId = clientIdRef.current || sessionStorage.getItem('quizrun_client_id');
                 const me = data.participants.find(p => (myClientId && p.clientId === myClientId) || p.id === socket.id || (p.nickname && p.nickname === nickname));
@@ -683,6 +697,7 @@ export default function Participant({ socket }) {
             clearTimeout(timeout);
             socket.off('connect', onConnect);
             socket.off('disconnect', onDisconnect);
+            socket.off('room:chanceCard');
             socket.off('room:stateUpdate');
             socket.off('room:buzzed');
         };
@@ -2456,6 +2471,23 @@ export default function Participant({ socket }) {
                                     </div>
                                 ) : (
                                     /* MCQ MODE: ①, ②, ③, ④ with full option text */
+                                    <>
+                                    {chanceToast && (
+                                        <div style={{
+                                            width: '100%',
+                                            marginBottom: '8px',
+                                            padding: '8px 12px',
+                                            borderRadius: '12px',
+                                            background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+                                            color: 'white',
+                                            fontWeight: '900',
+                                            fontSize: '0.86rem',
+                                            textAlign: 'center',
+                                            boxShadow: '0 4px 12px rgba(99,102,241,0.3)'
+                                        }}>
+                                            {chanceToast.title} — {chanceToast.desc}
+                                        </div>
+                                    )}
                                     <div style={{
                                         display: 'grid',
                                         gridTemplateColumns: '1fr 1fr',
@@ -2470,15 +2502,19 @@ export default function Participant({ socket }) {
                                             const border = borderColors[i % borderColors.length];
                                             const shadow = shadowColors[i % shadowColors.length];
                                             const num = ['①', '②', '③', '④', '⑤'][i] || `${i + 1}.`;
+                                            const isEliminated = Array.isArray(eliminatedOptions) && eliminatedOptions.includes(i);
 
                                             return (
                                                 <button
                                                     key={i}
                                                     type="button"
-                                                    onClick={() => submitAnswer(i)}
+                                                    disabled={isEliminated}
+                                                    onClick={() => !isEliminated && submitAnswer(i)}
                                                     className="answer-mcq-btn"
                                                     style={{
-                                                        background: bg,
+                                                        background: isEliminated ? '#cbd5e1' : bg,
+                                                        opacity: isEliminated ? 0.35 : 1,
+                                                        textDecoration: isEliminated ? 'line-through' : 'none',
                                                         color: 'white',
                                                         border: `2.5px solid ${border}`,
                                                         borderRadius: '16px',
@@ -2505,6 +2541,7 @@ export default function Participant({ socket }) {
                                             );
                                         })}
                                     </div>
+                                    </>
                                 )}
                             </div>
                         </div>

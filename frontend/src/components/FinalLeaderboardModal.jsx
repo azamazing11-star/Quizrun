@@ -22,7 +22,8 @@ export default function FinalLeaderboardModal({
     isStockGame = false,
     isSubScreen = false,
     gameMode = 'online',
-    title = null
+    title = null,
+    questionStats = []
 }) {
     const [confettiActive, setConfettiActive] = useState(true);
 
@@ -73,6 +74,40 @@ export default function FinalLeaderboardModal({
     ];
 
     const maxScore = sortedParticipants.length > 0 ? (sortedParticipants[0].score || 0) : 0;
+
+    // Team Battle summary (when participants have assigned teams)
+    const teamModeCount = (() => {
+        try { return Number(localStorage.getItem('quizrun_team_mode_count')) || 0; } catch (e) { return 0; }
+    })();
+    const TEAM_META = {
+        1: { name: '레드팀', emoji: '🔴', color: '#dc2626', bg: '#fef2f2', border: '#fecaca' },
+        2: { name: '블루팀', emoji: '🔵', color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe' },
+        3: { name: '그린팀', emoji: '🟢', color: '#059669', bg: '#ecfdf5', border: '#a7f3d0' },
+        4: { name: '옐로팀', emoji: '🟡', color: '#d97706', bg: '#fffbeb', border: '#fde68a' }
+    };
+    const teamResults = (() => {
+        if (isStockGame || teamModeCount <= 0 || sortedParticipants.length === 0) return [];
+        const map = {};
+        for (let t = 1; t <= teamModeCount; t++) {
+            map[t] = { teamId: t, score: 0, count: 0, ...(TEAM_META[t] || TEAM_META[1]) };
+        }
+        sortedParticipants.forEach((p, idx) => {
+            const tid = (p.team && p.team >= 1 && p.team <= teamModeCount) ? p.team : ((idx % teamModeCount) + 1);
+            if (map[tid]) {
+                map[tid].score += Number(p.score) || 0;
+                map[tid].count += 1;
+            }
+        });
+        return Object.values(map).sort((a, b) => b.score - a.score);
+    })();
+
+    // Wrong Answer TOP 3 review list
+    const wrongTop3 = Array.isArray(questionStats)
+        ? [...questionStats]
+            .filter(q => q && q.wrongCount > 0)
+            .sort((a, b) => (b.wrongCount - a.wrongCount) || (b.totalAttempts - a.totalAttempts))
+            .slice(0, 3)
+        : [];
 
     return (
         <div style={{
@@ -173,6 +208,70 @@ export default function FinalLeaderboardModal({
                         <span style={{ fontWeight: '900', color: '#4338ca', fontSize: '1.15rem' }}>
                             {isStockGame ? formatKoreanMoney(hostEntry.score) : `${(hostEntry.score || 0).toLocaleString()}점`}
                         </span>
+                    </div>
+                )}
+
+                {/* Team Battle Winner Summary */}
+                {teamResults.length > 0 && (
+                    <div style={{
+                        marginBottom: '1rem',
+                        padding: '10px 14px',
+                        borderRadius: '16px',
+                        background: 'linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%)',
+                        border: '2px solid #c7d2fe',
+                        textAlign: 'left'
+                    }}>
+                        <div style={{ fontSize: '0.88rem', fontWeight: '900', color: '#3730a3', marginBottom: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span>🏆 모둠 팀 대항전 결과</span>
+                            <span style={{ background: teamResults[0].color, color: 'white', padding: '2px 9px', borderRadius: '10px', fontSize: '0.76rem' }}>
+                                우승: {teamResults[0].emoji} {teamResults[0].name}
+                            </span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(teamResults.length, 4)}, 1fr)`, gap: '6px' }}>
+                            {teamResults.map((t, i) => (
+                                <div key={t.teamId} style={{ background: t.bg, border: `1.5px solid ${t.border}`, borderRadius: '10px', padding: '6px', textAlign: 'center' }}>
+                                    <div style={{ fontSize: '0.75rem', fontWeight: '900', color: t.color }}>{i === 0 ? '👑 ' : ''}{t.emoji} {t.name}</div>
+                                    <div style={{ fontSize: '0.95rem', fontWeight: '900', color: t.color }}>{t.score.toLocaleString()}점</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Wrong Answer TOP 3 Review Report */}
+                {wrongTop3.length > 0 && (
+                    <div style={{
+                        marginBottom: '1rem',
+                        padding: '10px 14px',
+                        borderRadius: '16px',
+                        background: '#fff7ed',
+                        border: '1.5px solid #fdba74',
+                        textAlign: 'left'
+                    }}>
+                        <div style={{ fontSize: '0.88rem', fontWeight: '900', color: '#c2410c', marginBottom: '6px' }}>
+                            📊 수업 마무리: 오답 TOP {wrongTop3.length} 복습 리포트
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                            {wrongTop3.map((item, idx) => {
+                                const rate = item.totalAttempts > 0 ? Math.round((item.wrongCount / item.totalAttempts) * 100) : 0;
+                                return (
+                                    <div key={idx} style={{ background: 'white', borderRadius: '10px', padding: '6px 10px', border: '1px solid #fed7aa', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '0.82rem' }}>
+                                        <div style={{ minWidth: 0, flex: 1 }}>
+                                            <span style={{ fontWeight: '900', color: '#ea580c', marginRight: '6px' }}>{idx + 1}.</span>
+                                            <span style={{ fontWeight: '800', color: '#1e293b' }}>{item.question}</span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                            <span style={{ background: '#dcfce7', color: '#15803d', fontWeight: '900', padding: '2px 7px', borderRadius: '6px', fontSize: '0.75rem' }}>
+                                                정답: {item.correctAnswer}
+                                            </span>
+                                            <span style={{ background: '#fee2e2', color: '#b91c1c', fontWeight: '800', padding: '2px 6px', borderRadius: '6px', fontSize: '0.72rem' }}>
+                                                오답 {item.wrongCount}명({rate}%)
+                                            </span>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     </div>
                 )}
 

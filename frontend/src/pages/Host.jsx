@@ -244,6 +244,20 @@ export default function Host({ socket }) {
     const [currentExplanation, setCurrentExplanation] = useState('');
     const [serverIp, setServerIp] = useState(window.location.hostname);
     const [hostBoardMode, setHostBoardMode] = useState('auto'); // 'auto' | 'pc' | 'spectate'
+    // Feature #2: Chance Cards & FINAL x2 Double Points
+    const [doublePointsMode, setDoublePointsMode] = useState(false);
+    const [questionDoublePoints, setQuestionDoublePoints] = useState(false);
+    const [eliminatedOptions, setEliminatedOptions] = useState([]);
+    const [chanceBanner, setChanceBanner] = useState(null);
+    const [showChanceMenu, setShowChanceMenu] = useState(false);
+
+    // Feature #4: Wrong-Answer TOP 3 Review Report
+    const [questionStats, setQuestionStats] = useState([]);
+
+    // Feature #5: Mini-game Countdown Timer & Auto-Ranking
+    const [miniGameTimerPreset, setMiniGameTimerPreset] = useState(0); // 0, 60, 120, 180, 300
+    const [miniGameTimeLeft, setMiniGameTimeLeft] = useState(0);
+    const [miniGameTimerRunning, setMiniGameTimerRunning] = useState(false);
     const [publicUrl, setPublicUrl] = useState(location.state?.publicUrl || '');
     const [quizType, setQuizType] = useState('mcq');
     const [showGameQrModal, setShowGameQrModal] = useState(false);
@@ -736,6 +750,8 @@ export default function Host({ socket }) {
                 setOfflineShowAnswer(false);
                 setJudgeResult(null);
                 setFirstCorrectInfo(null);
+                setQuestionDoublePoints(false);
+                setEliminatedOptions([]);
                 setAnsweredCount(0);
                 setParticipants(prev => prev.map(p => ({ ...p, hasAnswered: false, currentAnswer: null })));
             } else if (data.state === 'leaderboard') {
@@ -753,6 +769,9 @@ export default function Host({ socket }) {
                 setJudgeResult(null);
                 // DO NOT clear firstCorrectInfo here so the trophy stays visible on the leaderboard
             } else if (data.state === 'final_leaderboard') {
+                if (Array.isArray(data.questionStats)) {
+                    setQuestionStats(data.questionStats);
+                }
                 document.querySelectorAll('audio, video').forEach(el => {
                     try { el.pause(); el.currentTime = 0; } catch(e) {}
                 });
@@ -1758,7 +1777,90 @@ export default function Host({ socket }) {
         });
     };
 
+    // Mini-game countdown timer tick & auto-finish
+    useEffect(() => {
+        if (!miniGameTimerRunning || !isGame || gameState !== 'game_active') return;
+        if (miniGameTimeLeft <= 0) {
+            setMiniGameTimerRunning(false);
+            try { playSound('fanfare'); } catch (e) {}
+            endGeneralMultiplayerGame();
+            if (!isOffline) {
+                try { handleOpenFinalLeaderboard(); } catch (e) {}
+            }
+            return;
+        }
+        const id = setInterval(() => {
+            setMiniGameTimeLeft(prev => {
+                if (prev <= 11 && prev > 1) {
+                    try { playSound('tick'); } catch (e) {}
+                }
+                return Math.max(0, prev - 1);
+            });
+        }, 1000);
+        return () => clearInterval(id);
+    }, [miniGameTimerRunning, miniGameTimeLeft, isGame, gameState]);
+
+    // Listen for room:chanceCard from server
+    useEffect(() => {
+        if (!socket) return;
+        const onChanceCard = (payload) => {
+            if (!payload) return;
+            if (payload.cardType === 'double') {
+                setQuestionDoublePoints(true);
+            } else if (payload.cardType === 'fifty_fifty' && Array.isArray(payload.eliminatedIndices)) {
+                setEliminatedOptions(payload.eliminatedIndices);
+            }
+            setChanceBanner(payload);
+            try { playSound('reveal'); } catch (e) {}
+            setTimeout(() => setChanceBanner(prev => (prev && prev.timestamp === payload.timestamp ? null : prev)), 4500);
+        };
+        socket.on('room:chanceCard', onChanceCard);
+        return () => socket.off('room:chanceCard', onChanceCard);
+    }, [socket]);
+
+    const handleToggleDoublePointsMode = () => {
+        const next = !doublePointsMode;
+        setDoublePointsMode(next);
+        if (!isOffline && socket && pin) {
+            socket.emit('host:setDoublePointsMode', { pin: String(pin).trim(), enabled: next });
+        }
+    };
+
+    const handleTriggerChanceCard = (cardType) => {
+        setShowChanceMenu(false);
+        if (!isOffline && socket && pin) {
+            socket.emit('host:triggerChanceCard', { pin: String(pin).trim(), cardType });
+            return;
+        }
+        // Offline fallback for Chance Cards
+        let resolved = cardType;
+        if (resolved === 'random') {
+            const pool = ['double', 'fifty_fifty', 'underdog_bonus'];
+            resolved = pool[Math.floor(Math.random() * pool.length)];
+        }
+        const ts = Date.now();
+        if (resolved === 'double') {
+            setQuestionDoublePoints(true);
+            setChanceBanner({ cardType: 'double', timestamp: ts, title: '⚡ 2배 점수 찬스 발동!', desc: '이번 문제 정답자는 점수를 2배로 획득합니다!' });
+        } else if (resolved === 'fifty_fifty') {
+            const wrongIdxs = (currentOptions || []).map((_, i) => i).filter(i => i !== correctIndex);
+            const eliminated = wrongIdxs.sort(() => Math.random() - 0.5).slice(0, Math.min(2, Math.max(0, (currentOptions || []).length - 2)));
+            setEliminatedOptions(eliminated);
+            setChanceBanner({ cardType: 'fifty_fifty', timestamp: ts, title: '💡 50:50 힌트 찬스 발동!', desc: eliminated.length > 0 ? `오답 보기 ${eliminated.length}개가 제거되었습니다!` : '객관식 4지선다 문제에서 사용할 수 있어요!' });
+        } else if (resolved === 'underdog_bonus') {
+            if (Array.isArray(globalScores) && globalScores.length > 0) {
+                const sortedAsc = [...globalScores].sort((a, b) => (a.score || 0) - (b.score || 0));
+                const half = Math.max(1, Math.ceil(sortedAsc.length / 2));
+                sortedAsc.slice(0, half).forEach(s => globalAdjustScore(s.num, 50));
+            }
+            setChanceBanner({ cardType: 'underdog_bonus', timestamp: ts, title: '🎁 하위권 역전 보너스!', desc: '하위권 참가자 전원 +50점 보너스 지급!' });
+        }
+        try { playSound('reveal'); } catch (e) {}
+        setTimeout(() => setChanceBanner(prev => (prev && prev.timestamp === ts ? null : prev)), 4500);
+    };
+
     const endGeneralMultiplayerGame = () => {
+        setMiniGameTimerRunning(false);
         setGameState('leaderboard');
         try {
             localStorage.removeItem('quizrun_active_game_session');
@@ -1988,7 +2090,103 @@ export default function Host({ socket }) {
                                 🎮 {location.state?.gameTitle || initialGameTitle || '미니 게임'}
                             </h2>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {/* Feature #5: Mini-game Countdown Timer & Auto-Ranking */}
+                            {(gameId !== 'stock_game' && gameId !== 'ladder') && (
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    padding: '5px 10px',
+                                    background: miniGameTimerRunning && miniGameTimeLeft <= 10 ? '#fef2f2' : 'white',
+                                    border: miniGameTimerRunning && miniGameTimeLeft <= 10 ? '2px solid #ef4444' : '1.5px solid #cbd5e1',
+                                    borderRadius: '14px',
+                                    boxShadow: '0 2px 6px rgba(0,0,0,0.05)'
+                                }}>
+                                    <span style={{ fontSize: '0.88rem', fontWeight: '900', color: miniGameTimerRunning && miniGameTimeLeft <= 10 ? '#dc2626' : '#334155' }}>
+                                        ⏱
+                                    </span>
+                                    <select
+                                        value={miniGameTimerPreset}
+                                        onChange={(e) => {
+                                            const secs = Number(e.target.value) || 0;
+                                            setMiniGameTimerPreset(secs);
+                                            setMiniGameTimeLeft(secs);
+                                            setMiniGameTimerRunning(false);
+                                        }}
+                                        style={{
+                                            border: 'none',
+                                            background: 'transparent',
+                                            fontSize: '0.82rem',
+                                            fontWeight: '800',
+                                            color: '#334155',
+                                            cursor: 'pointer',
+                                            outline: 'none'
+                                        }}
+                                        title="미니게임 제한 시간 설정 (0초 도달 시 자동 순위 발표)"
+                                    >
+                                        <option value={0}>타이머 없음</option>
+                                        <option value={60}>1분 제한</option>
+                                        <option value={120}>2분 제한</option>
+                                        <option value={180}>3분 제한</option>
+                                        <option value={300}>5분 제한</option>
+                                    </select>
+                                    {miniGameTimerPreset > 0 && (
+                                        <>
+                                            <span style={{
+                                                fontFamily: 'monospace',
+                                                fontSize: '0.96rem',
+                                                fontWeight: '900',
+                                                color: miniGameTimeLeft <= 10 ? '#dc2626' : '#2563eb',
+                                                minWidth: '46px',
+                                                textAlign: 'center'
+                                            }}>
+                                                {String(Math.floor(miniGameTimeLeft / 60)).padStart(2, '0')}:{String(miniGameTimeLeft % 60).padStart(2, '0')}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (miniGameTimeLeft <= 0) setMiniGameTimeLeft(miniGameTimerPreset);
+                                                    setMiniGameTimerRunning(prev => !prev);
+                                                }}
+                                                style={{
+                                                    padding: '3px 9px',
+                                                    borderRadius: '8px',
+                                                    border: 'none',
+                                                    background: miniGameTimerRunning ? '#f59e0b' : '#2563eb',
+                                                    color: 'white',
+                                                    fontSize: '0.76rem',
+                                                    fontWeight: '900',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                {miniGameTimerRunning ? '⏸ 일시정지' : '▶ 시작'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setMiniGameTimerRunning(false);
+                                                    setMiniGameTimeLeft(miniGameTimerPreset);
+                                                }}
+                                                style={{
+                                                    padding: '3px 7px',
+                                                    borderRadius: '8px',
+                                                    border: '1px solid #cbd5e1',
+                                                    background: '#f8fafc',
+                                                    color: '#475569',
+                                                    fontSize: '0.74rem',
+                                                    fontWeight: '800',
+                                                    cursor: 'pointer'
+                                                }}
+                                                title="타이머 초기화"
+                                            >
+                                                ↺
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            )}
+
                             {/* Carefree BGM Control Toggle */}
                             {(gameId !== 'stock_game' && gameId !== 'ladder') && (
                                 <button
@@ -3164,6 +3362,131 @@ export default function Host({ socket }) {
                                         <Music size={14} color={isBgmEnabled ? "#059669" : "#64748b"} style={{ animation: isBgmEnabled ? 'bounce 1.2s infinite' : 'none' }} />
                                         <span>{isBgmEnabled ? '🎵 Carefree 켜짐' : '🔇 BGM 멈춤'}</span>
                                     </button>
+
+                                    {/* Feature #2: FINAL x2 Double Points Toggle */}
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleDoublePointsMode}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            padding: '4px 11px',
+                                            background: doublePointsMode ? 'linear-gradient(135deg, #f97316, #dc2626)' : '#fff7ed',
+                                            border: `1.5px solid ${doublePointsMode ? '#dc2626' : '#fdba74'}`,
+                                            borderRadius: '16px',
+                                            fontWeight: '900',
+                                            fontSize: '0.78rem',
+                                            color: doublePointsMode ? 'white' : '#c2410c',
+                                            cursor: 'pointer'
+                                        }}
+                                        title="마지막 3문제에서 자동으로 점수를 2배 부여합니다"
+                                    >
+                                        🔥 마지막 3문제 x2 {doublePointsMode ? 'ON' : 'OFF'}
+                                    </button>
+
+                                    {/* Feature #2: Chance Card Dropdown */}
+                                    <div style={{ position: 'relative', display: 'inline-block' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowChanceMenu(prev => !prev)}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '4px 12px',
+                                                background: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
+                                                border: 'none',
+                                                borderRadius: '16px',
+                                                fontWeight: '900',
+                                                fontSize: '0.78rem',
+                                                color: 'white',
+                                                cursor: 'pointer',
+                                                boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)'
+                                            }}
+                                        >
+                                            🃏 찬스 카드
+                                        </button>
+                                        {showChanceMenu && (
+                                            <div style={{
+                                                position: 'absolute',
+                                                top: '115%',
+                                                right: 0,
+                                                width: '210px',
+                                                background: 'white',
+                                                borderRadius: '14px',
+                                                border: '1.5px solid #c7d2fe',
+                                                boxShadow: '0 12px 30px rgba(15, 23, 42, 0.18)',
+                                                padding: '6px',
+                                                zIndex: 50,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '4px',
+                                                textAlign: 'left'
+                                            }}>
+                                                {[
+                                                    { id: 'random', label: '🎲 랜덤 찬스 뽑기', color: '#4f46e5', bg: '#eef2ff' },
+                                                    { id: 'double', label: '⚡ 이번 문제 2배 점수', color: '#d97706', bg: '#fffbeb' },
+                                                    { id: 'fifty_fifty', label: '💡 50:50 오답 2개 제거', color: '#0284c7', bg: '#f0f9ff' },
+                                                    { id: 'underdog_bonus', label: '🎁 하위권 전원 +50점', color: '#059669', bg: '#ecfdf5' }
+                                                ].map(card => (
+                                                    <button
+                                                        key={card.id}
+                                                        type="button"
+                                                        onClick={() => handleTriggerChanceCard(card.id)}
+                                                        style={{
+                                                            padding: '8px 10px',
+                                                            borderRadius: '10px',
+                                                            border: 'none',
+                                                            background: card.bg,
+                                                            color: card.color,
+                                                            fontWeight: '900',
+                                                            fontSize: '0.82rem',
+                                                            cursor: 'pointer',
+                                                            textAlign: 'left'
+                                                        }}
+                                                    >
+                                                        {card.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Active Double Points / Chance Card Banner */}
+                            {(questionDoublePoints || (doublePointsMode && totalQuestions > 0 && (totalQuestions - currentQuestionIndex) <= 3)) && (
+                                <div style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '8px',
+                                    margin: '0 auto 0.9rem auto',
+                                    padding: '6px 18px',
+                                    borderRadius: '20px',
+                                    background: 'linear-gradient(135deg, #f97316 0%, #dc2626 100%)',
+                                    color: 'white',
+                                    fontWeight: '900',
+                                    fontSize: '0.95rem',
+                                    boxShadow: '0 6px 18px rgba(220, 38, 38, 0.35)'
+                                }}>
+                                    🔥 2배 점수 라운드 발동 중! (정답 시 점수 x2)
+                                </div>
+                            )}
+
+                            {chanceBanner && (
+                                <div className="animate-pop-in" style={{
+                                    margin: '0 auto 1rem auto',
+                                    padding: '10px 20px',
+                                    borderRadius: '16px',
+                                    background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                                    color: 'white',
+                                    boxShadow: '0 10px 25px rgba(124, 58, 237, 0.35)',
+                                    maxWidth: '520px'
+                                }}>
+                                    <div style={{ fontSize: '1.1rem', fontWeight: '900' }}>{chanceBanner.title}</div>
+                                    <div style={{ fontSize: '0.86rem', fontWeight: '700', opacity: 0.95, marginTop: '2px' }}>{chanceBanner.desc}</div>
                                 </div>
                             )}
 
@@ -3378,6 +3701,7 @@ export default function Host({ socket }) {
                                     {currentOptions.map((opt, idx) => {
                                         const isCorrectOpt = offlineShowAnswer && idx === correctIndex;
                                         const isAnswerForHost = idx === correctIndex;
+                                        const isEliminated = Array.isArray(eliminatedOptions) && eliminatedOptions.includes(idx);
                                         const colors = ['#ef4444','#3b82f6','#22c55e','#f59e0b'];
                                         const oxColors = ['#22c55e','#ef4444'];
                                         const bg = isCorrectOpt ? '#22c55e' : (currentOptions.length === 2 ? oxColors[idx] : colors[idx]);
@@ -3416,7 +3740,8 @@ export default function Host({ socket }) {
                                                     border: isCorrectOpt ? '4px solid #16a34a' : (isAnswerForHost && !offlineShowAnswer && isScreenConnected ? '3px dashed #fbbf24' : '4px solid transparent'),
                                                     transform: isCorrectOpt ? 'scale(1.05)' : 'none',
                                                     transition:'all 0.2s',
-                                                    opacity: offlineShowAnswer && idx !== correctIndex ? 0.45 : 1,
+                                                    opacity: isEliminated ? 0.22 : (offlineShowAnswer && idx !== correctIndex ? 0.45 : 1),
+                                                    textDecoration: isEliminated ? 'line-through' : 'none',
                                                     cursor: isOffline && !offlineShowAnswer ? 'pointer' : 'default',
                                                     userSelect: 'none',
                                                     position: 'relative'
@@ -3876,6 +4201,56 @@ export default function Host({ socket }) {
                             <RaceTrack groupScores={groupScores} participants={participants} totalScore={totalScore} />
                         )}
 
+                        {/* Feature #4: Wrong Answer TOP 3 Review Report */}
+                        {gameState === 'final_leaderboard' && Array.isArray(questionStats) && questionStats.some(q => q.wrongCount > 0) && (
+                            <div style={{
+                                marginBottom: '2rem',
+                                padding: '1.2rem 1.5rem',
+                                background: '#fff7ed',
+                                border: '2px solid #fdba74',
+                                borderRadius: '20px',
+                                textAlign: 'left'
+                            }}>
+                                <h3 style={{ margin: '0 0 0.8rem', fontSize: '1.2rem', fontWeight: '900', color: '#c2410c' }}>
+                                    📊 수업 마무리: 오답 TOP 3 복습 리포트
+                                </h3>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    {[...questionStats]
+                                        .filter(q => q && q.wrongCount > 0)
+                                        .sort((a, b) => (b.wrongCount - a.wrongCount) || (b.totalAttempts - a.totalAttempts))
+                                        .slice(0, 3)
+                                        .map((item, idx) => {
+                                            const rate = item.totalAttempts > 0 ? Math.round((item.wrongCount / item.totalAttempts) * 100) : 0;
+                                            return (
+                                                <div key={idx} style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    gap: '12px',
+                                                    padding: '10px 14px',
+                                                    background: 'white',
+                                                    borderRadius: '12px',
+                                                    border: '1px solid #fed7aa'
+                                                }}>
+                                                    <div style={{ fontWeight: '800', fontSize: '1rem', color: '#1e293b' }}>
+                                                        <span style={{ color: '#ea580c', fontWeight: '900', marginRight: '8px' }}>TOP {idx + 1}</span>
+                                                        {item.question}
+                                                    </div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                                                        <span style={{ background: '#dcfce7', color: '#15803d', fontWeight: '900', padding: '4px 10px', borderRadius: '8px', fontSize: '0.88rem' }}>
+                                                            정답: {item.correctAnswer}
+                                                        </span>
+                                                        <span style={{ background: '#fee2e2', color: '#b91c1c', fontWeight: '800', padding: '4px 10px', borderRadius: '8px', fontSize: '0.84rem' }}>
+                                                            오답 {item.wrongCount}명 ({rate}%)
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                </div>
+                            </div>
+                        )}
+
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '3rem' }}>
                             {(participants || []).sort((a, b) => (b.score || 0) - (a.score || 0)).map((p, index) => (
                                 <div key={p.id || index} style={{ display: 'flex', justifyContent: 'space-between', padding: '1.5rem 2rem', background: index === 0 ? 'var(--secondary)' : '#f8fafc', color: index === 0 ? 'white' : 'var(--text)', border: index === 0 ? 'none' : '2px solid #e2e8f0', borderRadius: '16px', alignItems: 'center', transform: index === 0 ? 'scale(1.02)' : 'none', boxShadow: index === 0 ? '0 10px 25px rgba(245,158,11,0.3)' : 'none' }}>
@@ -4028,6 +4403,7 @@ export default function Host({ socket }) {
                 isSubScreen={false}
                 gameMode={gameMode}
                 title={location.state?.gameTitle || initialGameTitle || quizTitle || '최종 게임 결과 발표!'}
+                questionStats={questionStats}
             />
         </div>
     );

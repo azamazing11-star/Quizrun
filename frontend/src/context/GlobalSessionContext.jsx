@@ -103,6 +103,14 @@ export function GlobalSessionProvider({ children, socket }) {
     const [cfUrl, setCfUrlState] = useState(() => {
         return localStorage.getItem('quizrun_cf_url') || '';
     });
+    const [teamModeCount, setTeamModeCountState] = useState(() => {
+        try {
+            return Number(localStorage.getItem('quizrun_team_mode_count')) || 0;
+        } catch (e) {
+            return 0;
+        }
+    });
+
     const [onlineParticipants, setOnlineParticipantsState] = useState(() => {
         if (isFreshStartup) return [];
         try {
@@ -174,6 +182,13 @@ export function GlobalSessionProvider({ children, socket }) {
         const val = mode || 'online';
         setGameModeState(val);
         broadcastSession({ gameMode: val });
+    };
+
+    const setTeamModeCount = (count) => {
+        const val = Number(count) || 0;
+        setTeamModeCountState(val);
+        try { localStorage.setItem('quizrun_team_mode_count', String(val)); } catch (e) {}
+        broadcastSession({ teamModeCount: val });
     };
 
     const setOnlinePin = (pin) => {
@@ -603,7 +618,9 @@ export function GlobalSessionProvider({ children, socket }) {
             setCfUrl,
             onlineParticipants,
             setOnlineParticipants,
-            createOnlineRoom
+            createOnlineRoom,
+            teamModeCount,
+            setTeamModeCount
         }}>
             {children}
         </GlobalSessionContext.Provider>

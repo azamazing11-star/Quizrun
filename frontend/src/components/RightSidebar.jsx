@@ -196,8 +196,32 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
         setPublicUrl,
         onlineParticipants,
         setOnlineParticipants,
-        createOnlineRoom
+        createOnlineRoom,
+        teamModeCount = 0,
+        setTeamModeCount
     } = useGlobalSession();
+
+    const TEAM_STYLES = {
+        1: { name: '레드팀', emoji: '🔴', color: '#dc2626', bg: '#fef2f2', border: '#fecaca' },
+        2: { name: '블루팀', emoji: '🔵', color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe' },
+        3: { name: '그린팀', emoji: '🟢', color: '#059669', bg: '#ecfdf5', border: '#a7f3d0' },
+        4: { name: '옐로팀', emoji: '🟡', color: '#d97706', bg: '#fffbeb', border: '#fde68a' }
+    };
+
+    const handleSelectTeamCount = (count, shuffle = false) => {
+        if (setTeamModeCount) setTeamModeCount(count);
+        if (socket && onlinePin) {
+            socket.emit('host:assignTeams', { pin: String(onlinePin).trim(), teamCount: count, shuffle });
+        }
+        if (gameMode === 'online' && Array.isArray(onlineParticipants) && onlineParticipants.length > 0) {
+            const ordered = shuffle ? [...onlineParticipants].sort(() => Math.random() - 0.5) : onlineParticipants;
+            const teamMap = {};
+            ordered.forEach((p, idx) => {
+                teamMap[p.nickname] = count > 0 ? ((idx % count) + 1) : null;
+            });
+            setOnlineParticipants(onlineParticipants.map(p => ({ ...p, team: count > 0 ? (shuffle || !p.team || p.team > count ? teamMap[p.nickname] : p.team) : null })));
+        }
+    };
 
     const [editingNum, setEditingNum] = useState(null);
     const [tempScoreVal, setTempScoreVal] = useState('');
@@ -563,14 +587,16 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
             return {
                 num: p.nickname,
                 score: finalScore,
-                isOnline: true
+                isOnline: true,
+                team: p.team || null
             };
         })
-        : scores.map(s => ({ 
+        : scores.map((s, idx) => ({ 
             num: `${s.num}번`, 
             rawNum: s.num,
             score: (isStockGame && (!s.score || s.score === 0)) ? 1000000 : (s.score || 0), 
-            isOnline: false 
+            isOnline: false,
+            team: teamModeCount > 0 ? ((idx % teamModeCount) + 1) : null
         }));
 
     // 순위 산정 시 Host는 제외하여 참가자 순위(1위, 2위, 3위...)를 순수하게 보장
@@ -598,6 +624,24 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
         : sortedParticipants;
 
     const maxScore = sortedParticipants.length > 0 ? Math.max(...sortedParticipants.map(s => s.score)) : 0;
+
+    // Compute live Team Battle standings
+    const teamStandings = (() => {
+        if (!teamModeCount || teamModeCount <= 0 || isStockGame) return [];
+        const totals = {};
+        for (let t = 1; t <= teamModeCount; t++) {
+            totals[t] = { teamId: t, score: 0, memberCount: 0, ...(TEAM_STYLES[t] || TEAM_STYLES[1]) };
+        }
+        realParticipants.forEach((p, idx) => {
+            const tid = (p.team && p.team >= 1 && p.team <= teamModeCount) ? p.team : ((idx % teamModeCount) + 1);
+            if (totals[tid]) {
+                totals[tid].score += Number(p.score) || 0;
+                totals[tid].memberCount += 1;
+            }
+        });
+        return Object.values(totals).sort((a, b) => b.score - a.score);
+    })();
+    const maxTeamScore = teamStandings.length > 0 ? Math.max(1, ...teamStandings.map(t => t.score)) : 1;
 
 
 
@@ -881,6 +925,100 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                         </div>
                     )}
 
+                    {/* Team Battle Mode Selector & Live Team Scoreboard */}
+                    {!isStockGame && !isSubScreen && (
+                        <div style={{
+                            padding: '8px 10px',
+                            background: teamModeCount > 0 ? 'linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%)' : '#f8fafc',
+                            borderRadius: '14px',
+                            border: teamModeCount > 0 ? '1.5px solid #c7d2fe' : '1px solid #e2e8f0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                                <span style={{ fontSize: '0.75rem', fontWeight: '900', color: teamModeCount > 0 ? '#4338ca' : '#475569' }}>
+                                    🏆 {teamModeCount > 0 ? `모둠 팀전 (${teamModeCount}팀)` : '진행 방식'}
+                                </span>
+                                <div style={{ display: 'flex', gap: '3px' }}>
+                                    {[0, 2, 3, 4].map(cnt => (
+                                        <button
+                                            key={cnt}
+                                            type="button"
+                                            onClick={() => handleSelectTeamCount(cnt, false)}
+                                            style={{
+                                                padding: '2px 7px',
+                                                borderRadius: '7px',
+                                                border: teamModeCount === cnt ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                                                background: teamModeCount === cnt ? '#4f46e5' : 'white',
+                                                color: teamModeCount === cnt ? 'white' : '#475569',
+                                                fontSize: '0.7rem',
+                                                fontWeight: '800',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            {cnt === 0 ? '개인' : `${cnt}팀`}
+                                        </button>
+                                    ))}
+                                    {teamModeCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSelectTeamCount(teamModeCount, true)}
+                                            title="팀 랜덤 다시 섞기"
+                                            style={{
+                                                padding: '2px 6px',
+                                                borderRadius: '7px',
+                                                border: '1px solid #a5b4fc',
+                                                background: 'white',
+                                                color: '#4338ca',
+                                                fontSize: '0.7rem',
+                                                fontWeight: '800',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            🔀
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            {teamModeCount > 0 && teamStandings.length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
+                                    {teamStandings.map((t, tIdx) => (
+                                        <div key={t.teamId} style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            padding: '4px 8px',
+                                            borderRadius: '9px',
+                                            background: t.bg,
+                                            border: `1px solid ${t.border}`
+                                        }}>
+                                            <span style={{ fontSize: '0.75rem', fontWeight: '900', minWidth: '18px' }}>
+                                                {tIdx === 0 && t.score > 0 ? '👑' : `${tIdx + 1}`}
+                                            </span>
+                                            <span style={{ fontSize: '0.76rem', fontWeight: '900', color: t.color, minWidth: '58px' }}>
+                                                {t.emoji} {t.name}
+                                            </span>
+                                            <div style={{ flex: 1, height: '6px', background: 'rgba(255,255,255,0.8)', borderRadius: '4px', overflow: 'hidden' }}>
+                                                <div style={{
+                                                    width: `${Math.max(4, Math.round((t.score / maxTeamScore) * 100))}%`,
+                                                    height: '100%',
+                                                    background: t.color,
+                                                    borderRadius: '4px',
+                                                    transition: 'width 0.4s ease'
+                                                }} />
+                                            </div>
+                                            <span style={{ fontSize: '0.78rem', fontWeight: '900', color: t.color, minWidth: '42px', textAlign: 'right' }}>
+                                                {t.score}점
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* Online Mode Content */}
                     {gameMode === 'online' ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, minHeight: 0 }}>
@@ -966,6 +1104,15 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                                             alignItems: 'center',
                                                             gap: '4px'
                                                         }}>
+                                                            {teamModeCount > 0 && !isHost && (() => {
+                                                                const tid = (p.team && p.team >= 1 && p.team <= teamModeCount) ? p.team : ((realRankIdx % teamModeCount) + 1);
+                                                                const st = TEAM_STYLES[tid] || TEAM_STYLES[1];
+                                                                return (
+                                                                    <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '6px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, fontWeight: '900', flexShrink: 0 }}>
+                                                                        {st.emoji}
+                                                                    </span>
+                                                                );
+                                                            })()}
                                                             {p.num}
                                                         </span>
                                                     </div>

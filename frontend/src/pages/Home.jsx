@@ -123,6 +123,66 @@ export default function Home({ socket }) {
     const isOffline = gameMode === 'offline';
     const [isCopied, setIsCopied] = useState(false);
     const [showGitModal, setShowGitModal] = useState(false);
+    // Beaneng Word 1-Click Quiz Import Modal states
+    const [showBeanengModal, setShowBeanengModal] = useState(false);
+    const [beanengSets, setBeanengSets] = useState([]);
+    const [beanengAccumCount, setBeanengAccumCount] = useState(0);
+    const [beanengLoading, setBeanengLoading] = useState(false);
+    const [beanengError, setBeanengError] = useState('');
+    const [beanengSearch, setBeanengSearch] = useState('');
+    const [beanengMode, setBeanengMode] = useState('eng2kor'); // 'eng2kor' | 'kor2eng'
+    const [beanengCount, setBeanengCount] = useState(15);
+    const [beanengSelectedSet, setBeanengSelectedSet] = useState('');
+
+    const openBeanengModal = async () => {
+        setShowBeanengModal(true);
+        setBeanengLoading(true);
+        setBeanengError('');
+        try {
+            const backendBase = `http://${window.location.hostname}:3001`;
+            const res = await fetch(`${backendBase}/api/beaneng/sets`);
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(data.message || '영어콩 단어장을 불러오지 못했습니다.');
+            }
+            setBeanengSets(data.sets || []);
+            setBeanengAccumCount(data.accumulatedCount || 0);
+            if (!beanengSelectedSet && data.sets && data.sets.length > 0) {
+                setBeanengSelectedSet(data.sets[0].name);
+            }
+        } catch (err) {
+            setBeanengError(err.message || '서버 연결 실패 (백엔드를 재시작해주세요)');
+        } finally {
+            setBeanengLoading(false);
+        }
+    };
+
+    const startBeanengQuiz = async (targetSetName) => {
+        const chosen = targetSetName || beanengSelectedSet;
+        if (!chosen) return;
+        setBeanengLoading(true);
+        setBeanengError('');
+        try {
+            const backendBase = `http://${window.location.hostname}:3001`;
+            const url = `${backendBase}/api/beaneng/quiz?setName=${encodeURIComponent(chosen)}&count=${beanengCount}&mode=${beanengMode}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (!res.ok || !data.success || !data.quiz) {
+                throw new Error(data.message || '퀴즈 생성에 실패했습니다.');
+            }
+            setShowBeanengModal(false);
+            handleNavWithSync('/host', {
+                customQuiz: data.quiz,
+                quizId: data.quiz.id,
+                pin: onlinePin,
+                isOffline: gameMode === 'offline'
+            });
+        } catch (err) {
+            setBeanengError(err.message || '퀴즈 생성 오류');
+        } finally {
+            setBeanengLoading(false);
+        }
+    };
     const [currentMode, setCurrentMode] = useState('intro'); // 'intro', 'quizrun', 'gamerun'
     const getValidActiveSession = () => {
         try {
@@ -1205,6 +1265,55 @@ export default function Home({ socket }) {
                     </div>
                 )}
 
+                {/* Beaneng Word 1-Click Quiz Launcher (Quizrun mode only) */}
+                {!isGameLobby && !isSubScreen && (
+                    <div
+                        style={{
+                            gridColumn: '1 / -1',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '12px',
+                            padding: '12px 20px',
+                            borderRadius: '18px',
+                            background: 'linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%)',
+                            border: '2px solid #34d399',
+                            boxShadow: '0 6px 16px rgba(16, 185, 129, 0.14)',
+                            marginBottom: '6px'
+                        }}
+                    >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', textAlign: 'left' }}>
+                            <span style={{ fontSize: '1.8rem' }}>⚡</span>
+                            <div>
+                                <div style={{ fontSize: '1.05rem', fontWeight: '900', color: '#065f46' }}>
+                                    영어콩(Beaneng) 단어장 1클릭 실시간 퀴즈 출제
+                                </div>
+                                <div style={{ fontSize: '0.82rem', fontWeight: '600', color: '#047857' }}>
+                                    영어콩 Word에 저장된 단어세트를 엑셀 복사 없이 1초 만에 4지선다 퀴즈로 시작하세요!
+                                </div>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={openBeanengModal}
+                            style={{
+                                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                                color: 'white',
+                                border: 'none',
+                                padding: '10px 20px',
+                                borderRadius: '14px',
+                                fontWeight: '900',
+                                fontSize: '0.92rem',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)'
+                            }}
+                        >
+                            📚 단어장 불러오기
+                        </button>
+                    </div>
+                )}
+
                 {/* 1. Code Join (Static) */}
                 <div style={{ position: 'relative' }}>
                     <div
@@ -1350,6 +1459,215 @@ export default function Home({ socket }) {
             </div>
 
             <GitSyncModal isOpen={showGitModal} onClose={() => setShowGitModal(false)} />
+
+            {/* Beaneng Word 1-Click Quiz Modal */}
+            {showBeanengModal && (
+                <div
+                    onClick={() => setShowBeanengModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.65)',
+                        backdropFilter: 'blur(6px)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '580px',
+                            maxHeight: '85vh',
+                            background: 'white',
+                            borderRadius: '24px',
+                            padding: '24px',
+                            boxShadow: '0 25px 60px rgba(0,0,0,0.3)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '14px',
+                            overflow: 'hidden'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '900', color: '#065f46' }}>
+                                    📚 영어콩(Beaneng) 단어장 1클릭 불러오기
+                                </h3>
+                                <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: '#64748b', fontWeight: '600' }}>
+                                    원하는 단어세트를 고르면 자동으로 4지선다 퀴즈를 생성해 바로 시작합니다.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowBeanengModal(false)}
+                                style={{ background: '#f1f5f9', border: 'none', borderRadius: '50%', width: '34px', height: '34px', cursor: 'pointer', fontWeight: '900', color: '#475569' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {/* Options Bar: Mode & Count */}
+                        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', background: '#f8fafc', padding: '10px 12px', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', gap: '4px' }}>
+                                {[
+                                    { id: 'eng2kor', label: '영 → 한 (뜻 고르기)' },
+                                    { id: 'kor2eng', label: '한 → 영 (단어 고르기)' }
+                                ].map(m => (
+                                    <button
+                                        key={m.id}
+                                        type="button"
+                                        onClick={() => setBeanengMode(m.id)}
+                                        style={{
+                                            padding: '6px 12px',
+                                            borderRadius: '10px',
+                                            border: beanengMode === m.id ? '2px solid #059669' : '1px solid #cbd5e1',
+                                            background: beanengMode === m.id ? '#ecfdf5' : 'white',
+                                            color: beanengMode === m.id ? '#065f46' : '#475569',
+                                            fontWeight: '800',
+                                            fontSize: '0.8rem',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        {m.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+                                <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#475569' }}>문항수:</span>
+                                {[10, 15, 20, 30].map(n => (
+                                    <button
+                                        key={n}
+                                        type="button"
+                                        onClick={() => setBeanengCount(n)}
+                                        style={{
+                                            padding: '5px 9px',
+                                            borderRadius: '8px',
+                                            border: beanengCount === n ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                                            background: beanengCount === n ? '#2563eb' : 'white',
+                                            color: beanengCount === n ? 'white' : '#475569',
+                                            fontWeight: '800',
+                                            fontSize: '0.78rem',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        {n}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Search input */}
+                        <input
+                            type="text"
+                            value={beanengSearch}
+                            onChange={(e) => setBeanengSearch(e.target.value)}
+                            placeholder="🔍 단어세트 이름 검색 (예: VOCA, 고1, 중3...)"
+                            style={{
+                                width: '100%',
+                                padding: '10px 14px',
+                                borderRadius: '12px',
+                                border: '1.5px solid #cbd5e1',
+                                fontSize: '0.9rem',
+                                fontWeight: '700',
+                                boxSizing: 'border-box'
+                            }}
+                        />
+
+                        {beanengError && (
+                            <div style={{ padding: '10px 14px', borderRadius: '12px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontWeight: '700', fontSize: '0.85rem' }}>
+                                ⚠️ {beanengError}
+                            </div>
+                        )}
+
+                        {/* Set List */}
+                        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', minHeight: '180px', maxHeight: '340px', paddingRight: '4px' }}>
+                            {beanengLoading && beanengSets.length === 0 ? (
+                                <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontWeight: '700' }}>단어장을 불러오는 중...</div>
+                            ) : (
+                                <>
+                                    {beanengAccumCount >= 4 && !beanengSearch.trim() && (
+                                        <div
+                                            onClick={() => setBeanengSelectedSet('__ALL_ACCUMULATED__')}
+                                            onDoubleClick={() => startBeanengQuiz('__ALL_ACCUMULATED__')}
+                                            style={{
+                                                display: 'flex',
+                                                justifyContent: 'space-between',
+                                                alignItems: 'center',
+                                                padding: '10px 14px',
+                                                borderRadius: '12px',
+                                                cursor: 'pointer',
+                                                background: beanengSelectedSet === '__ALL_ACCUMULATED__' ? '#ecfdf5' : '#f8fafc',
+                                                border: beanengSelectedSet === '__ALL_ACCUMULATED__' ? '2px solid #10b981' : '1px solid #e2e8f0'
+                                            }}
+                                        >
+                                            <span style={{ fontWeight: '900', color: '#065f46', fontSize: '0.92rem' }}>🌟 영어콩 누적 단어장 (전체 랜덤)</span>
+                                            <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#059669', background: '#d1fae5', padding: '2px 8px', borderRadius: '8px' }}>
+                                                {beanengAccumCount.toLocaleString()}단어
+                                            </span>
+                                        </div>
+                                    )}
+                                    {beanengSets
+                                        .filter(s => !beanengSearch.trim() || s.name.toLowerCase().includes(beanengSearch.trim().toLowerCase()))
+                                        .map(s => (
+                                            <div
+                                                key={s.name}
+                                                onClick={() => setBeanengSelectedSet(s.name)}
+                                                onDoubleClick={() => startBeanengQuiz(s.name)}
+                                                style={{
+                                                    display: 'flex',
+                                                    justifyContent: 'space-between',
+                                                    alignItems: 'center',
+                                                    padding: '10px 14px',
+                                                    borderRadius: '12px',
+                                                    cursor: 'pointer',
+                                                    background: beanengSelectedSet === s.name ? '#eff6ff' : 'white',
+                                                    border: beanengSelectedSet === s.name ? '2px solid #3b82f6' : '1px solid #e2e8f0'
+                                                }}
+                                            >
+                                                <span style={{ fontWeight: '800', color: '#1e293b', fontSize: '0.92rem' }}>📦 {s.name}</span>
+                                                <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#2563eb', background: '#dbeafe', padding: '2px 8px', borderRadius: '8px' }}>
+                                                    {s.wordCount.toLocaleString()}단어
+                                                </span>
+                                            </div>
+                                        ))}
+                                </>
+                            )}
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
+                            <button
+                                type="button"
+                                onClick={() => setShowBeanengModal(false)}
+                                style={{ padding: '10px 18px', borderRadius: '12px', border: '1px solid #cbd5e1', background: 'white', color: '#475569', fontWeight: '800', cursor: 'pointer' }}
+                            >
+                                취소
+                            </button>
+                            <button
+                                type="button"
+                                disabled={!beanengSelectedSet || beanengLoading}
+                                onClick={() => startBeanengQuiz(beanengSelectedSet)}
+                                style={{
+                                    padding: '10px 22px',
+                                    borderRadius: '12px',
+                                    border: 'none',
+                                    background: (!beanengSelectedSet || beanengLoading) ? '#94a3b8' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                                    color: 'white',
+                                    fontWeight: '900',
+                                    fontSize: '0.95rem',
+                                    cursor: (!beanengSelectedSet || beanengLoading) ? 'not-allowed' : 'pointer',
+                                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
+                                }}
+                            >
+                                🚀 바로 퀴즈 시작 ({beanengCount}문제)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

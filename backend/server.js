@@ -1102,6 +1102,159 @@ if (!fs.existsSync(APP_CONFIG_PATH)) {
     savePersistedData(APP_CONFIG_PATH, APP_CONFIG);
 }
 
+// --- BEANENG WORD INTEGRATION API ---
+function loadBeanengBackupData() {
+  const candidates = [
+    path.join('C:', 'Antigravity', 'Beaneng', 'beaneng_auto_backup.json'),
+    path.join('C:', 'Antigravity', 'Beaneng', 'beaneng_data_sync.json'),
+    path.join(__dirname, '..', '..', 'Beaneng', 'beaneng_auto_backup.json'),
+    path.join(__dirname, '..', '..', 'Beaneng', 'beaneng_data_sync.json')
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const text = fs.readFileSync(p, 'utf8');
+        if (text && text.trim()) {
+          return { data: JSON.parse(text), sourcePath: p };
+        }
+      }
+    } catch (e) {}
+  }
+  return { data: null, sourcePath: null };
+}
+
+function collectBeanengSetWords(wordDB, setName) {
+  if (!wordDB) return [];
+  const ws = wordDB.wordStorage || {};
+  const sp = wordDB.setPassages || {};
+  let rawWords = [];
+  if (setName === '__ALL_ACCUMULATED__') {
+    if (Array.isArray(wordDB.accumulatedWords) && wordDB.accumulatedWords.length > 0) {
+      rawWords = wordDB.accumulatedWords;
+    } else {
+      Object.values(ws).forEach(arr => {
+        if (Array.isArray(arr)) rawWords.push(...arr);
+      });
+    }
+  } else {
+    const direct = ws['set_' + setName];
+    if (Array.isArray(direct)) rawWords.push(...direct);
+    const passages = Array.isArray(sp[setName]) ? sp[setName] : [];
+    passages.forEach(pName => {
+      const arr = ws['set_' + setName + '_passage_' + pName];
+      if (Array.isArray(arr)) rawWords.push(...arr);
+    });
+  }
+  const seen = new Set();
+  const deduped = [];
+  for (const item of rawWords) {
+    if (!item || typeof item !== 'object') continue;
+    const w = String(item.w || item.word || '').trim();
+    const k = String(item.k || item.meaning || '').trim();
+    if (!w || !k) continue;
+    const key = w.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ w, k, s: String(item.s || '').trim(), d: String(item.d || '').trim() });
+  }
+  return deduped;
+}
+
+app.get('/api/beaneng/sets', (req, res) => {
+  try {
+    const { data, sourcePath } = loadBeanengBackupData();
+    if (!data || !data.wordDB) {
+      return res.status(404).json({ success: false, message: '영어콩 백업 파일(beaneng_auto_backup.json)을 찾을 수 없습니다.' });
+    }
+    const wordDB = data.wordDB;
+    const customSets = Array.isArray(wordDB.customSets) ? wordDB.customSets : [];
+    const sp = wordDB.setPassages || {};
+    const sets = customSets.map(name => {
+      const words = collectBeanengSetWords(wordDB, name);
+      const passageCount = Array.isArray(sp[name]) ? sp[name].length : 0;
+      return { name, wordCount: words.length, passageCount };
+    }).filter(s => s.wordCount >= 4);
+
+    const allAccWords = collectBeanengSetWords(wordDB, '__ALL_ACCUMULATED__');
+    res.json({
+      success: true,
+      sourcePath,
+      accumulatedCount: allAccWords.length,
+      sets
+    });
+  } catch (err) {
+    console.error('[Beaneng API] /sets error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/beaneng/quiz', (req, res) => {
+  try {
+    const setName = String(req.query.setName || '').trim();
+    const count = Math.min(Math.max(parseInt(req.query.count, 10) || 15, 1), 50);
+    const mode = req.query.mode === 'kor2eng' ? 'kor2eng' : 'eng2kor';
+    if (!setName) {
+      return res.status(400).json({ success: false, message: '단어 세트 이름을 선택해주세요.' });
+    }
+    const { data } = loadBeanengBackupData();
+    if (!data || !data.wordDB) {
+      return res.status(404).json({ success: false, message: '영어콩 백업 파일을 찾을 수 없습니다.' });
+    }
+    const words = collectBeanengSetWords(data.wordDB, setName);
+    if (words.length < 4) {
+      return res.status(400).json({ success: false, message: '최소 4개 이상의 단어가 있는 세트를 선택해주세요.' });
+    }
+
+    const shuffled = [...words].sort(() => Math.random() - 0.5);
+    const picked = shuffled.slice(0, Math.min(count, shuffled.length));
+
+    const questions = picked.map((target) => {
+      const distractorPool = words
+        .filter(item => item.w.toLowerCase() !== target.w.toLowerCase() && item.k !== target.k)
+        .sort(() => Math.random() - 0.5);
+
+      const distractors = [];
+      const usedOptTexts = new Set([mode === 'eng2kor' ? target.k : target.w]);
+      for (const d of distractorPool) {
+        const optText = mode === 'eng2kor' ? d.k : d.w;
+        if (!usedOptTexts.has(optText)) {
+          usedOptTexts.add(optText);
+          distractors.push(optText);
+          if (distractors.length >= 3) break;
+        }
+      }
+
+      const correctText = mode === 'eng2kor' ? target.k : target.w;
+      const options = [correctText, ...distractors].sort(() => Math.random() - 0.5);
+      const correctIndex = options.indexOf(correctText);
+
+      return {
+        text: mode === 'eng2kor' ? target.w : target.k,
+        question: mode === 'eng2kor' ? target.w : target.k,
+        options,
+        correctIndex,
+        answer: correctText,
+        explanation: target.s ? `유의어: ${target.s}` : (target.d || ''),
+        points: 10,
+        timeLimit: 20
+      };
+    });
+
+    const displayName = setName === '__ALL_ACCUMULATED__' ? '영어콩 누적 단어장' : `[영어콩] ${setName}`;
+    res.json({
+      success: true,
+      quiz: {
+        id: 'beaneng_' + Date.now(),
+        title: `${displayName} (${mode === 'eng2kor' ? '영→한' : '한→영'} ${questions.length}문제)`,
+        questions
+      }
+    });
+  } catch (err) {
+    console.error('[Beaneng API] /quiz error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // REST endpoints for Cloud / JSON Data Sync (used by cloudSync.js)
 app.get('/api/quizzes', (req, res) => {
   res.json({
@@ -1615,6 +1768,9 @@ io.on('connection', (socket) => {
       room.currentQuestionIndex = 0;
       room.buzzedGroupId = null;
       room.buzzedParticipantId = null;
+      room.questionDoublePoints = false;
+      room.eliminatedOptions = [];
+      room.questionStats = {};
       room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; });
 
       const currentQ = room.quiz.questions[0];
@@ -1658,11 +1814,14 @@ io.on('connection', (socket) => {
       room.buzzedGroupId = null;
       room.buzzedParticipantId = null;
       room.firstCorrect = null;
+      room.questionDoublePoints = false;
+      room.eliminatedOptions = [];
 
       if (room.currentQuestionIndex >= room.quiz.questions.length) {
         room.state = 'leaderboard';
         const leaderboard = [...room.participants].sort((a, b) => b.score - a.score);
-        io.to(pin).emit('room:stateUpdate', { state: 'final_leaderboard', leaderboard });
+        const questionStats = Object.values(room.questionStats || {});
+        io.to(pin).emit('room:stateUpdate', { state: 'final_leaderboard', leaderboard, questionStats });
         return;
       }
 
@@ -1711,6 +1870,8 @@ io.on('connection', (socket) => {
       room.buzzedGroupId = null;
       room.buzzedParticipantId = null;
       room.firstCorrect = null;
+      room.questionDoublePoints = false;
+      room.eliminatedOptions = [];
 
       room.state = 'question';
       room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; });
@@ -2069,8 +2230,28 @@ io.on('connection', (socket) => {
             isCorrect = (answerIndex === currentQ.correctIndex);
         }
 
-        const awardPoints = currentQ.points || 10;
+        const totalQs = (room.quiz && Array.isArray(room.quiz.questions)) ? room.quiz.questions.length : 0;
+        const isLastThreeDouble = Boolean(room.doublePointsMode && totalQs > 0 && (totalQs - room.currentQuestionIndex) <= 3);
+        const scoreMultiplier = (room.questionDoublePoints || isLastThreeDouble) ? 2 : 1;
+        const awardPoints = (currentQ.points || 10) * scoreMultiplier;
         participant.isCorrect = isCorrect;
+
+        // Track per-question wrong answer stats for TOP 3 review report
+        if (!room.questionStats) room.questionStats = {};
+        const qIdx = room.currentQuestionIndex;
+        if (!room.questionStats[qIdx]) {
+          room.questionStats[qIdx] = {
+            index: qIdx,
+            question: currentQ.text || currentQ.question || `문제 ${qIdx + 1}`,
+            correctAnswer: getQuestionAnswer(currentQ),
+            totalAttempts: 0,
+            wrongCount: 0
+          };
+        }
+        room.questionStats[qIdx].totalAttempts += 1;
+        if (!isCorrect) {
+          room.questionStats[qIdx].wrongCount += 1;
+        }
         
         if (isCorrect) {
             participant.score += awardPoints;
@@ -2489,19 +2670,108 @@ io.on('connection', (socket) => {
     if (room) {
       room.state = 'final_leaderboard';
       const sorted = [...(room.participants || [])].sort((a, b) => (b.score || 0) - (a.score || 0));
+      const questionStats = Object.values(room.questionStats || {});
       io.to(cleanPin).emit('room:stateUpdate', {
         state: 'final_leaderboard',
         isGame: false,
         leaderboard: sorted,
-        participants: room.participants
+        participants: room.participants,
+        questionStats
       });
       io.to(cleanPin).emit('room:message', {
         event: 'session:final_results',
-        payload: { leaderboard: sorted }
+        payload: { leaderboard: sorted, questionStats }
       });
       console.log(`[Final Leaderboard] Host showing final results in room ${cleanPin}`);
     }
     if (callback) callback({ success: true });
+  });
+
+  // --- TEAM BATTLE MODE: Assign / Shuffle Teams ---
+  socket.on('host:assignTeams', ({ pin, teamCount = 0, shuffle = false }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) return;
+    room.teamCount = Number(teamCount) || 0;
+    const realList = (room.participants || []).filter(p => !p.isHost && String(p.nickname || '').toLowerCase() !== 'host');
+    if (room.teamCount <= 0) {
+      realList.forEach(p => { p.team = null; });
+    } else {
+      const ordered = shuffle ? [...realList].sort(() => Math.random() - 0.5) : realList;
+      ordered.forEach((p, idx) => {
+        if (shuffle || !p.team || p.team > room.teamCount) {
+          p.team = (idx % room.teamCount) + 1;
+        }
+      });
+    }
+    if (room.hostId) io.to(room.hostId).emit('host:participantsUpdated', room.participants);
+    io.to(cleanPin).emit('host:participantsUpdated', room.participants);
+    io.to(cleanPin).emit('room:teamModeUpdate', { teamCount: room.teamCount });
+  });
+
+  // --- FINAL x2 DOUBLE POINTS TOGGLE ---
+  socket.on('host:setDoublePointsMode', ({ pin, enabled }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) return;
+    room.doublePointsMode = Boolean(enabled);
+    io.to(cleanPin).emit('room:doublePointsModeUpdate', { enabled: room.doublePointsMode });
+  });
+
+  // --- CHANCE CARDS / COMEBACK ITEMS ---
+  socket.on('host:triggerChanceCard', ({ pin, cardType }, callback) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) {
+      if (callback) callback({ success: false });
+      return;
+    }
+
+    let resolvedType = cardType;
+    if (resolvedType === 'random') {
+      const pool = ['double', 'fifty_fifty', 'underdog_bonus'];
+      resolvedType = pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    let payload = { cardType: resolvedType, timestamp: Date.now() };
+
+    if (resolvedType === 'double') {
+      room.questionDoublePoints = true;
+      payload.title = '⚡ 2배 점수 찬스 발동!';
+      payload.desc = '이번 문제 정답자는 점수를 2배로 획득합니다!';
+    } else if (resolvedType === 'fifty_fifty') {
+      const currentQ = room.quiz && room.quiz.questions ? room.quiz.questions[room.currentQuestionIndex] : null;
+      const opts = (currentQ && Array.isArray(currentQ.options)) ? currentQ.options : [];
+      const wrongIndices = [];
+      opts.forEach((_, idx) => {
+        if (idx !== currentQ.correctIndex) wrongIndices.push(idx);
+      });
+      const shuffledWrong = wrongIndices.sort(() => Math.random() - 0.5);
+      const eliminated = shuffledWrong.slice(0, Math.min(2, Math.max(0, opts.length - 2)));
+      room.eliminatedOptions = eliminated;
+      payload.eliminatedIndices = eliminated;
+      payload.title = '💡 50:50 힌트 찬스 발동!';
+      payload.desc = eliminated.length > 0 ? `오답 보기 ${eliminated.length}개가 제거되었습니다!` : '객관식 4지선다 문제에서 사용할 수 있어요!';
+    } else if (resolvedType === 'underdog_bonus') {
+      const realList = (room.participants || []).filter(p => !p.isHost && String(p.nickname || '').toLowerCase() !== 'host');
+      const sortedAsc = [...realList].sort((a, b) => (a.score || 0) - (b.score || 0));
+      const halfCount = Math.max(1, Math.ceil(sortedAsc.length / 2));
+      const recipients = sortedAsc.slice(0, halfCount);
+      recipients.forEach(p => {
+        p.score = (Number(p.score) || 0) + 50;
+      });
+      payload.bonus = 50;
+      payload.recipients = recipients.map(r => r.nickname);
+      payload.title = '🎁 하위권 역전 보너스!';
+      payload.desc = recipients.length > 0
+        ? `하위권 ${recipients.length}명(${recipients.slice(0, 3).map(r => r.nickname).join(', ')}${recipients.length > 3 ? ' 외' : ''}) 전원 +50점!`
+        : '참여자에게 +50점 보너스가 준비되었습니다!';
+      if (room.hostId) io.to(room.hostId).emit('host:participantsUpdated', room.participants);
+      io.to(cleanPin).emit('host:participantsUpdated', room.participants);
+    }
+
+    io.to(cleanPin).emit('room:chanceCard', payload);
+    if (callback) callback({ success: true, payload });
   });
 
   socket.on('host:endSession', ({ pin }, callback) => {
