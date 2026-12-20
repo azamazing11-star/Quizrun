@@ -238,6 +238,8 @@ export default function Participant({ socket }) {
     const [lastBonusInfo, setLastBonusInfo] = useState(null);
     const [quickPoll, setQuickPoll] = useState(null);
     const [myQuickPollVote, setMyQuickPollVote] = useState(null);
+    const [quickBuzzer, setQuickBuzzer] = useState(null);
+    const [myBuzzerResult, setMyBuzzerResult] = useState(null);
     const [currentMediaUrl, setCurrentMediaUrl] = useState('');
     const [currentMediaUrl2, setCurrentMediaUrl2] = useState('');
     const [currentDiffSpots, setCurrentDiffSpots] = useState([]);
@@ -336,6 +338,16 @@ export default function Participant({ socket }) {
 
         // Fallback for loading
         const timeout = setTimeout(() => setIsLoading(false), 5000);
+        socket.on('room:quickBuzzerUpdate', (bz) => {
+            if (!bz) return;
+            setQuickBuzzer(prev => {
+                if (!prev || prev.startedAt !== bz.startedAt) {
+                    setMyBuzzerResult(null);
+                }
+                return bz.active ? bz : null;
+            });
+        });
+
         socket.on('room:quickPollUpdate', (poll) => {
             if (!poll) return;
             setQuickPoll(prev => {
@@ -710,6 +722,7 @@ export default function Participant({ socket }) {
             clearTimeout(timeout);
             socket.off('connect', onConnect);
             socket.off('disconnect', onDisconnect);
+            socket.off('room:quickBuzzerUpdate');
             socket.off('room:quickPollUpdate');
             socket.off('room:chanceCard');
             socket.off('room:stateUpdate');
@@ -1103,6 +1116,94 @@ export default function Participant({ socket }) {
         return (
             <>
                 <FloatingReactions socket={socket} isMobile={true} />
+
+            {/* Classroom Quick Buzzer (선착순 손들기) Overlay */}
+            {quickBuzzer && quickBuzzer.active && (
+                <div style={{
+                    position: 'fixed',
+                    inset: 0,
+                    background: 'rgba(15, 23, 42, 0.84)',
+                    backdropFilter: 'blur(8px)',
+                    zIndex: 99999,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '16px'
+                }}>
+                    <div style={{
+                        width: '100%',
+                        maxWidth: '400px',
+                        background: 'white',
+                        borderRadius: '28px',
+                        padding: '28px 20px',
+                        textAlign: 'center',
+                        boxShadow: '0 25px 60px rgba(0,0,0,0.45)'
+                    }}>
+                        <div style={{ fontSize: '0.84rem', fontWeight: '900', color: '#ea580c', marginBottom: '4px' }}>
+                            🏃 선착순 손들기 버저
+                        </div>
+                        <h3 style={{ margin: '0 0 22px', fontSize: '1.3rem', fontWeight: '900', color: '#0f172a', wordBreak: 'keep-all' }}>
+                            {quickBuzzer.question}
+                        </h3>
+
+                        {myBuzzerResult ? (
+                            <div style={{
+                                padding: '24px 16px',
+                                borderRadius: '22px',
+                                background: myBuzzerResult.rank === 1
+                                    ? 'linear-gradient(135deg, #fef3c7, #fde68a)'
+                                    : 'linear-gradient(135deg, #eff6ff, #dbeafe)',
+                                border: myBuzzerResult.rank === 1 ? '3px solid #f59e0b' : '2px solid #93c5fd'
+                            }}>
+                                <div style={{ fontSize: '3.2rem', lineHeight: 1, marginBottom: '8px' }}>
+                                    {myBuzzerResult.rank === 1 ? '🥇' : myBuzzerResult.rank === 2 ? '🥈' : myBuzzerResult.rank === 3 ? '🥉' : '🖐️'}
+                                </div>
+                                <div style={{ fontSize: '1.6rem', fontWeight: '950', color: myBuzzerResult.rank === 1 ? '#b45309' : '#1d4ed8' }}>
+                                    {myBuzzerResult.rank}등으로 손들기 완료!
+                                </div>
+                                <div style={{ fontSize: '1.05rem', fontWeight: '800', color: '#475569', marginTop: '6px' }}>
+                                    기록: {myBuzzerResult.elapsedSec.toFixed(2)}초
+                                </div>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    try { playSound('submit'); } catch (e) {}
+                                    socket.emit('participant:pressQuickBuzzer', { pin, nickname }, (res) => {
+                                        if (res && res.success) {
+                                            setMyBuzzerResult({ rank: res.rank, elapsedSec: res.elapsedSec });
+                                            if (res.rank === 1) {
+                                                try { playSound('fanfare'); } catch (e) {}
+                                            }
+                                        }
+                                    });
+                                }}
+                                style={{
+                                    width: '210px',
+                                    height: '210px',
+                                    borderRadius: '50%',
+                                    border: '8px solid #fed7aa',
+                                    background: 'radial-gradient(circle at 35% 30%, #fb923c 0%, #ea580c 60%, #c2410c 100%)',
+                                    color: 'white',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 14px 32px rgba(234, 88, 12, 0.45), inset 0 4px 10px rgba(255,255,255,0.4)',
+                                    display: 'inline-flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '6px',
+                                    userSelect: 'none',
+                                    WebkitTapHighlightColor: 'transparent'
+                                }}
+                            >
+                                <span style={{ fontSize: '4.2rem', lineHeight: 1 }}>🖐️</span>
+                                <span style={{ fontSize: '1.55rem', fontWeight: '950', letterSpacing: '1px' }}>저요!</span>
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
 
             {/* Classroom 3-Second Quick Poll Overlay */}
             {quickPoll && quickPoll.active && (

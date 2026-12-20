@@ -251,6 +251,69 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
     const [bigTimerRunning, setBigTimerRunning] = useState(false);
     const [showAttentionFlash, setShowAttentionFlash] = useState(false);
 
+    // Quick Buzzer (선착순 손들기) states
+    const [showBuzzerModal, setShowBuzzerModal] = useState(false);
+    const [buzzerQuestionInput, setBuzzerQuestionInput] = useState('');
+    const [activeBuzzer, setActiveBuzzer] = useState(null);
+    const [buzzerAwardedMap, setBuzzerAwardedMap] = useState({});
+
+    useEffect(() => {
+        if (!socket) return;
+        const onBuzzerUpdate = (bz) => {
+            if (!bz) return;
+            setActiveBuzzer(prev => {
+                const prevLen = prev?.winners?.length || 0;
+                const nextLen = bz?.winners?.length || 0;
+                if (nextLen === 1 && prevLen === 0) {
+                    try { playSound('correct'); } catch (e) {}
+                } else if (nextLen > prevLen) {
+                    try { playSound('tick'); } catch (e) {}
+                }
+                if (!prev || prev.startedAt !== bz.startedAt) {
+                    setBuzzerAwardedMap({});
+                }
+                return bz;
+            });
+        };
+        socket.on('room:quickBuzzerUpdate', onBuzzerUpdate);
+        return () => socket.off('room:quickBuzzerUpdate', onBuzzerUpdate);
+    }, [socket]);
+
+    const handleStartQuickBuzzer = () => {
+        setBuzzerAwardedMap({});
+        if (socket && onlinePin) {
+            socket.emit('host:startQuickBuzzer', {
+                pin: String(onlinePin).trim(),
+                question: buzzerQuestionInput.trim()
+            });
+        } else {
+            setActiveBuzzer({
+                active: true,
+                question: buzzerQuestionInput.trim() || '선착순 손들기! 가장 먼저 눌러보세요!',
+                startedAt: Date.now(),
+                winners: []
+            });
+        }
+        try { playSound('reveal'); } catch (e) {}
+    };
+
+    const handleResetQuickBuzzer = () => {
+        setBuzzerAwardedMap({});
+        if (socket && onlinePin) {
+            socket.emit('host:resetQuickBuzzer', { pin: String(onlinePin).trim() });
+        } else {
+            setActiveBuzzer(prev => prev ? { ...prev, active: true, startedAt: Date.now(), winners: [] } : null);
+        }
+        try { playSound('reveal'); } catch (e) {}
+    };
+
+    const handleEndQuickBuzzer = () => {
+        if (socket && onlinePin) {
+            socket.emit('host:endQuickBuzzer', { pin: String(onlinePin).trim() });
+        }
+        setActiveBuzzer(prev => prev ? { ...prev, active: false } : null);
+    };
+
     useEffect(() => {
         if (!socket) return;
         const onPollUpdate = (poll) => {
@@ -1655,7 +1718,7 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                             border: '1px solid #e2e8f0',
                             marginBottom: '4px'
                         }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px', marginBottom: '2px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px', marginBottom: '2px' }}>
                                 <button
                                     type="button"
                                     onClick={startPresenterRoulette}
@@ -1706,6 +1769,23 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                     title="빔프로젝터용 대형 수업 타이머와 조용히 집중 벨을 엽니다"
                                 >
                                     ⏰ {bigTimerRunning ? `${Math.floor(bigTimerLeft / 60)}:${String(bigTimerLeft % 60).padStart(2, '0')}` : '타이머·벨'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowBuzzerModal(true)}
+                                    style={{
+                                        padding: '5px 4px',
+                                        borderRadius: '8px',
+                                        border: 'none',
+                                        background: activeBuzzer?.active ? 'linear-gradient(135deg, #ef4444, #dc2626)' : 'linear-gradient(135deg, #f97316, #ea580c)',
+                                        color: 'white',
+                                        fontSize: '0.71rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                    title="구두 질문 후 학생 스마트폰으로 0.01초 선착순 손들기를 받습니다"
+                                >
+                                    🖐️ {activeBuzzer?.active ? `손들기(${activeBuzzer.winners?.length || 0})` : '손들기'}
                                 </button>
                             </div>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' }}>
@@ -2110,6 +2190,214 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                 </div>
                             )}
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Classroom Quick Buzzer (선착순 손들기) Modal */}
+            {showBuzzerModal && (
+                <div
+                    onClick={() => setShowBuzzerModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.72)',
+                        backdropFilter: 'blur(6px)',
+                        zIndex: 99999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '500px',
+                            background: 'white',
+                            borderRadius: '26px',
+                            padding: '24px',
+                            boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+                            border: '2px solid #fed7aa',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '14px'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '900', color: '#c2410c' }}>
+                                🖐️ 선착순 손들기 버저 (0.01초 측정)
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowBuzzerModal(false)}
+                                style={{ background: '#f1f5f9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', fontWeight: '900', color: '#475569' }}
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        <input
+                            type="text"
+                            value={buzzerQuestionInput}
+                            onChange={(e) => setBuzzerQuestionInput(e.target.value)}
+                            placeholder="문제/안내 입력 (비워두고 말로 질문한 뒤 바로 시작 가능!)"
+                            style={{
+                                width: '100%',
+                                padding: '10px 14px',
+                                borderRadius: '12px',
+                                border: '1.5px solid #cbd5e1',
+                                fontSize: '0.9rem',
+                                fontWeight: '700',
+                                boxSizing: 'border-box'
+                            }}
+                        />
+
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                                type="button"
+                                onClick={handleStartQuickBuzzer}
+                                style={{
+                                    flex: 1,
+                                    padding: '12px 14px',
+                                    borderRadius: '14px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                                    color: 'white',
+                                    fontWeight: '950',
+                                    fontSize: '0.96rem',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 4px 12px rgba(234, 88, 12, 0.3)'
+                                }}
+                            >
+                                🖐️ 손들기 시작! (학생 폰에 버튼 띄우기)
+                            </button>
+                            {activeBuzzer?.active && (
+                                <button
+                                    type="button"
+                                    onClick={handleResetQuickBuzzer}
+                                    style={{
+                                        padding: '12px 14px',
+                                        borderRadius: '14px',
+                                        border: '1.5px solid #fdba74',
+                                        background: '#fff7ed',
+                                        color: '#c2410c',
+                                        fontWeight: '900',
+                                        fontSize: '0.88rem',
+                                        cursor: 'pointer'
+                                    }}
+                                    title="순위를 비우고 다음 문제로 바로 시작합니다"
+                                >
+                                    🔄 다음 문제
+                                </button>
+                            )}
+                        </div>
+
+                        {activeBuzzer && (
+                            <div style={{
+                                padding: '14px',
+                                borderRadius: '18px',
+                                background: '#fff7ed',
+                                border: activeBuzzer.active ? '2px solid #fb923c' : '1.5px solid #cbd5e1',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ fontWeight: '900', fontSize: '0.95rem', color: '#9a3412' }}>
+                                        {activeBuzzer.question}
+                                    </span>
+                                    <span style={{
+                                        fontSize: '0.76rem',
+                                        fontWeight: '900',
+                                        padding: '3px 9px',
+                                        borderRadius: '10px',
+                                        background: activeBuzzer.active ? '#ffedd5' : '#e2e8f0',
+                                        color: activeBuzzer.active ? '#c2410c' : '#475569'
+                                    }}>
+                                        {activeBuzzer.active ? `🟢 대기 중 (${activeBuzzer.winners?.length || 0}명)` : '🏁 종료됨'}
+                                    </span>
+                                </div>
+
+                                {(activeBuzzer.winners || []).length === 0 ? (
+                                    <div style={{ textAlign: 'center', padding: '18px 8px', color: '#9a3412', fontWeight: '700', fontSize: '0.88rem' }}>
+                                        🖐️ 학생들의 스마트폰에 <strong>[저요!]</strong> 버튼이 떴습니다. 가장 먼저 누른 순서대로 여기에 표시됩니다!
+                                    </div>
+                                ) : (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '240px', overflowY: 'auto' }}>
+                                        {activeBuzzer.winners.map((w, idx) => {
+                                            const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+                                            const awarded = Boolean(buzzerAwardedMap[w.nickname]);
+                                            return (
+                                                <div key={w.nickname} style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    padding: '9px 12px',
+                                                    borderRadius: '12px',
+                                                    background: idx === 0 ? 'linear-gradient(135deg, #fef3c7, #fde68a)' : 'white',
+                                                    border: idx === 0 ? '2px solid #f59e0b' : '1px solid #fed7aa'
+                                                }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                        <span style={{ fontSize: idx < 3 ? '1.25rem' : '0.9rem', fontWeight: '900', minWidth: '28px' }}>{medal}</span>
+                                                        <span style={{ fontWeight: '900', fontSize: '1rem', color: '#0f172a' }}>{w.nickname}</span>
+                                                        <span style={{ fontSize: '0.8rem', fontWeight: '800', color: '#ea580c', background: 'rgba(255,255,255,0.8)', padding: '2px 7px', borderRadius: '8px' }}>
+                                                            {Number(w.elapsedSec).toFixed(2)}초
+                                                        </span>
+                                                    </div>
+                                                    {!isStockGame && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={awarded}
+                                                            onClick={() => {
+                                                                if (socket && onlinePin) {
+                                                                    socket.emit('host:adjustScore', { pin: String(onlinePin).trim(), nickname: w.nickname, delta: 10 });
+                                                                }
+                                                                setOnlineParticipants(prev => prev.map(p => p.nickname === w.nickname ? { ...p, score: (Number(p.score) || 0) + 10 } : p));
+                                                                setBuzzerAwardedMap(prev => ({ ...prev, [w.nickname]: true }));
+                                                                try { playSound('correct'); } catch (e) {}
+                                                            }}
+                                                            style={{
+                                                                padding: '4px 10px',
+                                                                borderRadius: '8px',
+                                                                border: 'none',
+                                                                background: awarded ? '#10b981' : '#2563eb',
+                                                                color: 'white',
+                                                                fontSize: '0.76rem',
+                                                                fontWeight: '900',
+                                                                cursor: awarded ? 'default' : 'pointer'
+                                                            }}
+                                                        >
+                                                            {awarded ? '✓ 지급됨' : '+10점'}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+
+                                {activeBuzzer.active && (
+                                    <button
+                                        type="button"
+                                        onClick={handleEndQuickBuzzer}
+                                        style={{
+                                            marginTop: '4px',
+                                            padding: '9px 14px',
+                                            borderRadius: '12px',
+                                            border: 'none',
+                                            background: '#ef4444',
+                                            color: 'white',
+                                            fontWeight: '900',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        🏁 손들기 종료 (학생 화면 닫기)
+                                    </button>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

@@ -2814,6 +2814,62 @@ io.on('connection', (socket) => {
     if (callback) callback({ success: true, optionIndex: idx });
   });
 
+  // --- CLASSROOM QUICK BUZZER (선착순 손들기 0.01초 측정) ---
+  socket.on('host:startQuickBuzzer', ({ pin, question = '' }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) return;
+    room.quickBuzzer = {
+      active: true,
+      question: String(question || '').trim() || '선착순 손들기! 가장 먼저 눌러보세요!',
+      startedAt: Date.now(),
+      winners: []
+    };
+    io.to(cleanPin).emit('room:quickBuzzerUpdate', room.quickBuzzer);
+  });
+
+  socket.on('host:resetQuickBuzzer', ({ pin }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room || !room.quickBuzzer) return;
+    room.quickBuzzer.active = true;
+    room.quickBuzzer.startedAt = Date.now();
+    room.quickBuzzer.winners = [];
+    io.to(cleanPin).emit('room:quickBuzzerUpdate', room.quickBuzzer);
+  });
+
+  socket.on('host:endQuickBuzzer', ({ pin }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room || !room.quickBuzzer) return;
+    room.quickBuzzer.active = false;
+    io.to(cleanPin).emit('room:quickBuzzerUpdate', room.quickBuzzer);
+  });
+
+  socket.on('participant:pressQuickBuzzer', ({ pin, nickname }, callback) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room || !room.quickBuzzer || !room.quickBuzzer.active) {
+      if (callback) callback({ success: false });
+      return;
+    }
+    const voterKey = String(nickname || socket.id).trim();
+    const existing = room.quickBuzzer.winners.find(w => w.nickname === voterKey);
+    if (existing) {
+      if (callback) callback({ success: true, rank: existing.rank, elapsedSec: existing.elapsedSec });
+      return;
+    }
+    const elapsedSec = Number(Math.max(0.01, (Date.now() - room.quickBuzzer.startedAt) / 1000).toFixed(2));
+    const entry = {
+      nickname: voterKey,
+      elapsedSec,
+      rank: room.quickBuzzer.winners.length + 1
+    };
+    room.quickBuzzer.winners.push(entry);
+    io.to(cleanPin).emit('room:quickBuzzerUpdate', room.quickBuzzer);
+    if (callback) callback({ success: true, rank: entry.rank, elapsedSec: entry.elapsedSec });
+  });
+
   // --- CHANCE CARDS / COMEBACK ITEMS ---
   socket.on('host:triggerChanceCard', ({ pin, cardType }, callback) => {
     const cleanPin = String(pin || '').trim();
