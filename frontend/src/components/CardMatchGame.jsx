@@ -7,8 +7,8 @@ import CardThemeBar from './CardThemeBar';
 import { preloadGameAssets } from '../utils/assetPreloader';
 
 
-// 카드 뒷면 전용 컴포넌트 (일반 카드 무늬 vs 1~20 순서 번호)
-function CardBackFace({ number, showNumbers = false, isHost = false }) {
+// 카드 뒷면 전용 컴포넌트 (엑셀 좌표 A1~E4 vs 일반 카드 무늬)
+function CardBackFace({ coord, showNumbers = true, isHost = false }) {
     if (showNumbers) {
         return (
             <div style={{
@@ -19,39 +19,61 @@ function CardBackFace({ number, showNumbers = false, isHost = false }) {
                 justifyContent: 'center',
                 position: 'relative',
                 background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #1d4ed8 100%)',
-                boxSizing: 'border-box'
+                boxSizing: 'border-box',
+                overflow: 'hidden'
             }}>
+                {/* 은은한 다이아몬드 패턴 배경 */}
+                <svg
+                    width="100%"
+                    height="100%"
+                    style={{
+                        position: 'absolute',
+                        inset: 0,
+                        opacity: 0.16,
+                        pointerEvents: 'none'
+                    }}
+                >
+                    <defs>
+                        <pattern id="coordCardPattern" width="12" height="12" patternUnits="userSpaceOnUse">
+                            <path d="M6 0 L12 6 L6 12 L0 6 Z" fill="none" stroke="#ffffff" strokeWidth="0.8" />
+                        </pattern>
+                    </defs>
+                    <rect width="100%" height="100%" fill="url(#coordCardPattern)" />
+                </svg>
+
                 {/* 안쪽 얇은 테두리 라인 */}
                 <div style={{
                     position: 'absolute',
                     inset: '3px',
-                    border: '1px solid rgba(255, 255, 255, 0.35)',
+                    border: '1.5px solid rgba(255, 255, 255, 0.45)',
                     borderRadius: isHost ? '7px' : '5px',
                     pointerEvents: 'none'
                 }} />
 
-                {/* 중앙 1~20 순서 번호 배지 */}
+                {/* 중앙 엑셀 좌표(A1~E4) 배지 */}
                 <div style={{
+                    position: 'relative',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    width: isHost ? '44px' : '36px',
-                    height: isHost ? '44px' : '36px',
-                    borderRadius: '50%',
-                    background: 'rgba(255, 255, 255, 0.18)',
+                    minWidth: isHost ? '48px' : '38px',
+                    height: isHost ? '44px' : '34px',
+                    padding: '0 8px',
+                    borderRadius: '12px',
+                    background: 'rgba(15, 23, 42, 0.35)',
                     boxShadow: 'inset 0 1px 3px rgba(255, 255, 255, 0.3), 0 2px 6px rgba(0, 0, 0, 0.3)',
-                    border: '1.5px solid rgba(255, 255, 255, 0.45)'
+                    border: '1.5px solid rgba(255, 255, 255, 0.65)'
                 }}>
                     <span style={{
                         color: '#ffffff',
-                        fontSize: isHost ? '1.45rem' : '1.2rem',
+                        fontSize: isHost ? '1.35rem' : '1.08rem',
                         fontWeight: '950',
-                        letterSpacing: '-0.5px',
-                        textShadow: '0 2px 4px rgba(0, 0, 0, 0.6)',
+                        letterSpacing: '0.5px',
+                        textShadow: '0 2px 4px rgba(0, 0, 0, 0.65)',
                         fontFamily: 'system-ui, -apple-system, sans-serif',
                         lineHeight: 1
                     }}>
-                        {number}
+                        {coord}
                     </span>
                 </div>
             </div>
@@ -326,9 +348,10 @@ export default function CardMatchGame({
     const [isPracticeMode, setIsPracticeMode] = useState(false);
     const [showCardNumbers, setShowCardNumbers] = useState(() => {
         try {
-            return sessionStorage.getItem('quizrun_card_match_show_numbers') === 'true';
+            const saved = sessionStorage.getItem('quizrun_card_match_show_numbers');
+            return saved === null ? true : saved === 'true';
         } catch (e) {
-            return false;
+            return true;
         }
     });
 
@@ -782,11 +805,11 @@ export default function CardMatchGame({
             }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span>테마: <strong style={{ color: '#0f172a' }}>{currentTheme.icon} {currentTheme.title}</strong></span>
-                    {/* 뒷면 카드 무늬 <-> 1~20 번호 토글 버튼 */}
+                    {/* 뒷면 좌표(A1~E4) <-> 카드 무늬 토글 버튼 */}
                     <button
                         type="button"
                         onClick={toggleShowCardNumbers}
-                        title={showCardNumbers ? "클릭 시 카드 뒷면을 일반 카드 무늬로 변경합니다" : "클릭 시 카드 뒷면에 1~20 순서 번호를 표시합니다"}
+                        title={showCardNumbers ? "클릭 시 카드 뒷면을 일반 카드 무늬로 변경합니다" : "클릭 시 카드 뒷면에 엑셀 좌표(A1~E4)를 표시합니다"}
                         style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -803,8 +826,8 @@ export default function CardMatchGame({
                             boxShadow: showCardNumbers ? '0 2px 6px rgba(37, 99, 235, 0.2)' : '0 1px 3px rgba(0,0,0,0.06)'
                         }}
                     >
-                        <span style={{ fontSize: '0.95rem', lineHeight: 1 }}>{showCardNumbers ? '🔢' : '🃏'}</span>
-                        <span>{showCardNumbers ? '뒷면: 번호 (1~20)' : '뒷면: 카드 무늬'}</span>
+                        <span style={{ fontSize: '0.95rem', lineHeight: 1 }}>{showCardNumbers ? '🔤' : '🃏'}</span>
+                        <span>{showCardNumbers ? '뒷면: 좌표 (A1~E4)' : '뒷면: 카드 무늬'}</span>
                     </button>
                 </div>
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
@@ -923,9 +946,9 @@ export default function CardMatchGame({
                                     </span>
                                 </div>
                             ) : (
-                                /* Card Back: 일반 카드 무늬 또는 1~20 순서 번호 */
+                                /* Card Back: 엑셀 좌표(A1~E4) 또는 일반 카드 무늬 */
                                 <CardBackFace
-                                    number={idx + 1}
+                                    coord={`${String.fromCharCode(65 + (idx % cols))}${Math.floor(idx / cols) + 1}`}
                                     showNumbers={showCardNumbers}
                                     isHost={isHost}
                                 />

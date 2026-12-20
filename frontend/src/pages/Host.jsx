@@ -246,6 +246,7 @@ export default function Host({ socket }) {
     const [hostBoardMode, setHostBoardMode] = useState('auto'); // 'auto' | 'pc' | 'spectate'
     // Feature #2: Chance Cards & FINAL x2 Double Points
     const [doublePointsMode, setDoublePointsMode] = useState(false);
+    const [speedBonusMode, setSpeedBonusMode] = useState(false);
     const [questionDoublePoints, setQuestionDoublePoints] = useState(false);
     const [eliminatedOptions, setEliminatedOptions] = useState([]);
     const [chanceBanner, setChanceBanner] = useState(null);
@@ -1826,6 +1827,14 @@ export default function Host({ socket }) {
         }
     };
 
+    const handleToggleSpeedBonusMode = () => {
+        const next = !speedBonusMode;
+        setSpeedBonusMode(next);
+        if (!isOffline && socket && pin) {
+            socket.emit('host:setSpeedBonusMode', { pin: String(pin).trim(), enabled: next });
+        }
+    };
+
     const handleTriggerChanceCard = (cardType) => {
         setShowChanceMenu(false);
         if (!isOffline && socket && pin) {
@@ -3385,6 +3394,28 @@ export default function Host({ socket }) {
                                         🔥 마지막 3문제 x2 {doublePointsMode ? 'ON' : 'OFF'}
                                     </button>
 
+                                    {/* Speed Bonus Toggle */}
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleSpeedBonusMode}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            padding: '4px 11px',
+                                            background: speedBonusMode ? 'linear-gradient(135deg, #0ea5e9, #2563eb)' : '#f0f9ff',
+                                            border: `1.5px solid ${speedBonusMode ? '#2563eb' : '#7dd3fc'}`,
+                                            borderRadius: '16px',
+                                            fontWeight: '900',
+                                            fontSize: '0.78rem',
+                                            color: speedBonusMode ? 'white' : '#0369a1',
+                                            cursor: 'pointer'
+                                        }}
+                                        title="빠르게 정답을 맞힐수록 최대 +10점 스피드 보너스를 추가 지급합니다"
+                                    >
+                                        ⚡ 스피드 보너스 {speedBonusMode ? 'ON' : 'OFF'}
+                                    </button>
+
                                     {/* Feature #2: Chance Card Dropdown */}
                                     <div style={{ position: 'relative', display: 'inline-block' }}>
                                         <button
@@ -4257,7 +4288,14 @@ export default function Host({ socket }) {
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
                                         <span style={{ fontSize: '2rem', fontWeight: '800', opacity: index === 0 ? 1 : 0.5 }}>#{index + 1}</span>
                                         <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                            <span style={{ fontSize: '1.4rem', fontWeight: 'bold' }}>{p.nickname || 'Unknown'}</span>
+                                            <span style={{ fontSize: '1.4rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                {p.nickname || 'Unknown'}
+                                                {(p.streak || 0) >= 3 && (
+                                                    <span style={{ fontSize: '0.82rem', background: 'linear-gradient(135deg, #f97316, #dc2626)', color: 'white', padding: '2px 9px', borderRadius: '12px', fontWeight: '900' }}>
+                                                        🔥 {p.streak}연승!
+                                                    </span>
+                                                )}
+                                            </span>
                                             {p.groupId && <span style={{ fontSize: '0.9rem', opacity: 0.8 }}>{p.groupId}조</span>}
                                         </div>
                                     </div>

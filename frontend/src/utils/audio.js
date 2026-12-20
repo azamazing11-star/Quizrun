@@ -147,6 +147,84 @@ export const playSound = (type) => {
             oscillator.stop(now + 0.09);
             break;
 
+        case 'tick':
+            oscillator.type = 'triangle';
+            oscillator.frequency.setValueAtTime(920, now);
+            gainNode.gain.setValueAtTime(0.22, now);
+            gainNode.gain.exponentialRampToValueAtTime(0.005, now + 0.05);
+            oscillator.start(now);
+            oscillator.stop(now + 0.05);
+            break;
+
+        case 'drumroll': {
+            oscillator.disconnect();
+            gainNode.disconnect();
+            // Rapid snare-like hits building up to a cymbal crash
+            const hits = 16;
+            for (let i = 0; i < hits; i++) {
+                const t = now + i * 0.08;
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.connect(g);
+                g.connect(audioCtx.destination);
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(150 + (i % 2) * 35 + i * 3, t);
+                osc.frequency.exponentialRampToValueAtTime(65, t + 0.06);
+                const vol = 0.14 + (i / hits) * 0.24;
+                g.gain.setValueAtTime(vol, t);
+                g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+                osc.start(t);
+                osc.stop(t + 0.07);
+            }
+            // Final impact hit
+            const endT = now + hits * 0.08 + 0.04;
+            const bufferSize = Math.floor(audioCtx.sampleRate * 0.45);
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.14));
+            }
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = buffer;
+            const nGain = audioCtx.createGain();
+            nGain.gain.setValueAtTime(0.32, endT);
+            nGain.gain.exponentialRampToValueAtTime(0.001, endT + 0.45);
+            noise.connect(nGain);
+            nGain.connect(audioCtx.destination);
+            noise.start(endT);
+            break;
+        }
+
+        case 'applause': {
+            oscillator.disconnect();
+            gainNode.disconnect();
+            // Layered filtered noise claps simulating classroom applause
+            for (let c = 0; c < 14; c++) {
+                const t = now + c * 0.09 + Math.random() * 0.04;
+                const len = Math.floor(audioCtx.sampleRate * 0.11);
+                const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+                const ch = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) {
+                    ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.03));
+                }
+                const src = audioCtx.createBufferSource();
+                src.buffer = buf;
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 1100 + Math.random() * 900;
+                filter.Q.value = 1.2;
+                const g = audioCtx.createGain();
+                const env = Math.sin((c / 14) * Math.PI);
+                g.gain.setValueAtTime(0.18 + env * 0.22, t);
+                g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+                src.connect(filter);
+                filter.connect(g);
+                g.connect(audioCtx.destination);
+                src.start(t);
+            }
+            break;
+        }
+
         default:
             oscillator.disconnect();
             gainNode.disconnect();

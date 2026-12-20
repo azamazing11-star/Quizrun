@@ -1771,7 +1771,8 @@ io.on('connection', (socket) => {
       room.questionDoublePoints = false;
       room.eliminatedOptions = [];
       room.questionStats = {};
-      room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; });
+      room.questionStartedAt = Date.now();
+      room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; p.streak = 0; });
 
       const currentQ = room.quiz.questions[0];
       if (!currentQ) return; // Guard: no questions in this room
@@ -1816,6 +1817,7 @@ io.on('connection', (socket) => {
       room.firstCorrect = null;
       room.questionDoublePoints = false;
       room.eliminatedOptions = [];
+      room.questionStartedAt = Date.now();
 
       if (room.currentQuestionIndex >= room.quiz.questions.length) {
         room.state = 'leaderboard';
@@ -1872,6 +1874,7 @@ io.on('connection', (socket) => {
       room.firstCorrect = null;
       room.questionDoublePoints = false;
       room.eliminatedOptions = [];
+      room.questionStartedAt = Date.now();
 
       room.state = 'question';
       room.participants.forEach(p => { p.hasAnswered = false; p.currentAnswer = null; p.isCorrect = false; });
@@ -2253,12 +2256,23 @@ io.on('connection', (socket) => {
           room.questionStats[qIdx].wrongCount += 1;
         }
         
+        let streakBonus = 0;
+        let speedBonus = 0;
+        let totalAward = 0;
         if (isCorrect) {
-            participant.score += awardPoints;
+            participant.streak = (Number(participant.streak) || 0) + 1;
+            streakBonus = participant.streak >= 5 ? 10 : (participant.streak >= 3 ? 5 : 0);
+            if (room.speedBonusMode) {
+              const elapsedSec = room.questionStartedAt ? Math.max(0, (Date.now() - room.questionStartedAt) / 1000) : 0;
+              const qLimit = Number(currentQ.timeLimit) || 20;
+              speedBonus = Math.max(0, Math.round(10 * (1 - Math.min(elapsedSec, qLimit) / qLimit)));
+            }
+            totalAward = awardPoints + streakBonus + speedBonus;
+            participant.score += totalAward;
             const gid = participant.groupId;
             if (gid) {
               if (!room.groupScores[gid]) room.groupScores[gid] = 0;
-              room.groupScores[gid] += awardPoints;
+              room.groupScores[gid] += totalAward;
             }
 
             // Track first correct answer for Short Answer competition
@@ -2303,13 +2317,21 @@ io.on('connection', (socket) => {
         io.to(room.hostId).emit('host:participantsUpdated', room.participants);
         io.to(pin).emit('host:participantsUpdated', room.participants);
 
+        if (!isCorrect) {
+          participant.streak = 0;
+        }
+
         // Immediate feedback for participant
         if (callback) callback({ 
           success: true, 
           isCorrect, 
           correctIndex: currentQ.correctIndex,
           correctAnswer: currentQ.answer,
-          explanation: currentQ.explanation
+          explanation: currentQ.explanation,
+          streak: participant.streak || 0,
+          streakBonus,
+          speedBonus,
+          pointsEarned: isCorrect ? totalAward : 0
         });
       }
     }
@@ -2716,6 +2738,15 @@ io.on('connection', (socket) => {
     if (!room) return;
     room.doublePointsMode = Boolean(enabled);
     io.to(cleanPin).emit('room:doublePointsModeUpdate', { enabled: room.doublePointsMode });
+  });
+
+  // --- SPEED BONUS MODE TOGGLE ---
+  socket.on('host:setSpeedBonusMode', ({ pin, enabled }) => {
+    const cleanPin = String(pin || '').trim();
+    const room = rooms[cleanPin] || (pin ? rooms[pin] : null);
+    if (!room) return;
+    room.speedBonusMode = Boolean(enabled);
+    io.to(cleanPin).emit('room:speedBonusModeUpdate', { enabled: room.speedBonusMode });
   });
 
   // --- CHANCE CARDS / COMEBACK ITEMS ---

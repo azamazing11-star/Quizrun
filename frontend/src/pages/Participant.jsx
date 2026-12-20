@@ -235,6 +235,7 @@ export default function Participant({ socket }) {
     const [currentOptions, setCurrentOptions] = useState([]);
     const [eliminatedOptions, setEliminatedOptions] = useState([]);
     const [chanceToast, setChanceToast] = useState(null);
+    const [lastBonusInfo, setLastBonusInfo] = useState(null);
     const [currentMediaUrl, setCurrentMediaUrl] = useState('');
     const [currentMediaUrl2, setCurrentMediaUrl2] = useState('');
     const [currentDiffSpots, setCurrentDiffSpots] = useState([]);
@@ -856,9 +857,16 @@ export default function Participant({ socket }) {
                 
                 if (res.isCorrect) {
                     playSound('correct');
+                    setLastBonusInfo({
+                        streak: res.streak || 0,
+                        streakBonus: res.streakBonus || 0,
+                        speedBonus: res.speedBonus || 0,
+                        pointsEarned: res.pointsEarned || 0
+                    });
                     setShowConfetti(true);
                     setTimeout(() => setShowConfetti(false), 5000);
                 } else {
+                    setLastBonusInfo(null);
                     playSound('wrong');
                 }
                 setGameState('leaderboard');
@@ -2640,8 +2648,22 @@ export default function Participant({ socket }) {
                                     <CheckCircle size={64} style={{ marginBottom: '0.6rem' }} />
                                     <h2 style={{ fontSize: '2.2rem', color: 'white', margin: 0, fontWeight: '900' }}>정답입니다! 🎉</h2>
                                     <div style={{ background: 'rgba(0,0,0,0.15)', padding: '8px 18px', borderRadius: '20px', marginTop: '0.8rem', fontSize: '1.1rem', fontWeight: 'bold' }}>
-                                        +{currentPoints} 점 획득
+                                        +{lastBonusInfo?.pointsEarned || currentPoints} 점 획득
                                     </div>
+                                    {lastBonusInfo && (lastBonusInfo.streak >= 3 || lastBonusInfo.speedBonus > 0) && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '6px', marginTop: '8px' }}>
+                                            {lastBonusInfo.streak >= 3 && (
+                                                <span style={{ background: 'linear-gradient(135deg, #f97316, #dc2626)', color: 'white', padding: '4px 12px', borderRadius: '14px', fontSize: '0.9rem', fontWeight: '900', boxShadow: '0 3px 10px rgba(220,38,38,0.35)' }}>
+                                                    🔥 {lastBonusInfo.streak}연승 콤보! (+{lastBonusInfo.streakBonus}점)
+                                                </span>
+                                            )}
+                                            {lastBonusInfo.speedBonus > 0 && (
+                                                <span style={{ background: 'linear-gradient(135deg, #0ea5e9, #2563eb)', color: 'white', padding: '4px 12px', borderRadius: '14px', fontSize: '0.9rem', fontWeight: '900', boxShadow: '0 3px 10px rgba(37,99,235,0.35)' }}>
+                                                    ⚡ 스피드 보너스 +{lastBonusInfo.speedBonus}점!
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             ) : (
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', color: 'white' }}>

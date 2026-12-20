@@ -231,6 +231,43 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
     const [percentInputs, setPercentInputs] = useState({});
     const [sidebarTab, setSidebarTab] = useState('scores'); // 'scores' | 'chat'
     const [unreadChatCount, setUnreadChatCount] = useState(0);
+    // Classroom Random Presenter Roulette states
+    const [showRouletteModal, setShowRouletteModal] = useState(false);
+    const [rouletteSpinning, setRouletteSpinning] = useState(false);
+    const [rouletteDisplay, setRouletteDisplay] = useState('');
+    const [rouletteWinner, setRouletteWinner] = useState(null);
+    const [rouletteBonusGiven, setRouletteBonusGiven] = useState(false);
+
+    const startPresenterRoulette = () => {
+        const pool = realParticipants.length > 0
+            ? realParticipants.map(p => ({ label: String(p.num), rawNum: p.rawNum, isOnline: p.isOnline }))
+            : Array.from({ length: 20 }, (_, i) => ({ label: `${i + 1}번`, rawNum: i + 1, isOnline: false, fallback: true }));
+        setShowRouletteModal(true);
+        setRouletteWinner(null);
+        setRouletteBonusGiven(false);
+        setRouletteSpinning(true);
+
+        const totalSteps = 22;
+        let step = 0;
+        const winner = pool[Math.floor(Math.random() * pool.length)];
+
+        const tickNext = () => {
+            step++;
+            if (step < totalSteps) {
+                const randItem = pool[Math.floor(Math.random() * pool.length)];
+                setRouletteDisplay(randItem.label);
+                try { playSound('tick'); } catch (e) {}
+                const delay = 45 + Math.floor((step / totalSteps) * (step / totalSteps) * 180);
+                setTimeout(tickNext, delay);
+            } else {
+                setRouletteDisplay(winner.label);
+                setRouletteWinner(winner);
+                setRouletteSpinning(false);
+                try { playSound('fanfare'); } catch (e) {}
+            }
+        };
+        tickNext();
+    };
 
     useEffect(() => {
         if (!socket) return;
@@ -588,7 +625,8 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                 num: p.nickname,
                 score: finalScore,
                 isOnline: true,
-                team: p.team || null
+                team: p.team || null,
+                streak: p.streak || 0
             };
         })
         : scores.map((s, idx) => ({ 
@@ -1114,6 +1152,11 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                                                 );
                                                             })()}
                                                             {p.num}
+                                                            {!isHost && (p.streak || 0) >= 3 && (
+                                                                <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '8px', background: '#fff7ed', color: '#ea580c', border: '1px solid #fdba74', fontWeight: '900', flexShrink: 0 }}>
+                                                                    🔥{p.streak}
+                                                                </span>
+                                                            )}
                                                         </span>
                                                     </div>
 
@@ -1521,6 +1564,76 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                     flexDirection: 'column',
                     gap: '8px'
                 }}>
+                    {/* Classroom Instant Soundboard & Random Presenter Roulette */}
+                    {!isSubScreen && (
+                        <div style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '5px',
+                            padding: '7px 8px',
+                            borderRadius: '12px',
+                            background: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            marginBottom: '4px'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                                <span style={{ fontSize: '0.72rem', fontWeight: '900', color: '#475569' }}>🔊 교실 효과음</span>
+                                <button
+                                    type="button"
+                                    onClick={startPresenterRoulette}
+                                    style={{
+                                        padding: '3px 9px',
+                                        borderRadius: '8px',
+                                        border: 'none',
+                                        background: 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+                                        color: 'white',
+                                        fontSize: '0.72rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer',
+                                        boxShadow: '0 2px 6px rgba(139, 92, 246, 0.25)'
+                                    }}
+                                    title="접속 중인 학생 중에서 발표자를 랜덤으로 뽑습니다"
+                                >
+                                    🎡 발표자 뽑기
+                                </button>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' }}>
+                                {[
+                                    { id: 'drumroll', emoji: '🥁', label: '두구' },
+                                    { id: 'applause', emoji: '👏', label: '박수' },
+                                    { id: 'correct', emoji: '🔔', label: '딩동' },
+                                    { id: 'wrong', emoji: '😱', label: '땡!' },
+                                    { id: 'fanfare', emoji: '🎉', label: '환호' }
+                                ].map(sfx => (
+                                    <button
+                                        key={sfx.id}
+                                        type="button"
+                                        onClick={() => { try { playSound(sfx.id); } catch (e) {} }}
+                                        title={sfx.label}
+                                        style={{
+                                            padding: '4px 2px',
+                                            borderRadius: '8px',
+                                            border: '1px solid #e2e8f0',
+                                            background: '#f8fafc',
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            gap: '1px',
+                                            fontSize: '0.68rem',
+                                            fontWeight: '800',
+                                            color: '#334155'
+                                        }}
+                                    >
+                                        <span style={{ fontSize: '0.95rem', lineHeight: 1 }}>{sfx.emoji}</span>
+                                        <span>{sfx.label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Two Core Lifecycle Buttons: 1. 게임 종료 (현재 게임만 종료, 점수 유지) / 2. 최종 게임 종료 (결과 발표) */}
                     <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                         <button
@@ -1885,6 +1998,135 @@ export default function RightSidebar({ socket, isStockGame: propIsStockGame = fa
                                     </div>
                                 </div>
                             )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Random Presenter Roulette Modal */}
+            {showRouletteModal && (
+                <div
+                    onClick={() => !rouletteSpinning && setShowRouletteModal(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.7)',
+                        backdropFilter: 'blur(6px)',
+                        zIndex: 99999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            width: '100%',
+                            maxWidth: '400px',
+                            background: 'white',
+                            borderRadius: '26px',
+                            padding: '28px 24px',
+                            textAlign: 'center',
+                            boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+                            border: '2px solid #e9d5ff'
+                        }}
+                    >
+                        <div style={{ fontSize: '2.4rem', marginBottom: '6px' }}>🎡</div>
+                        <h3 style={{ margin: '0 0 6px', fontSize: '1.4rem', fontWeight: '900', color: '#6d28d9' }}>
+                            랜덤 발표자 뽑기
+                        </h3>
+                        <p style={{ margin: '0 0 18px', fontSize: '0.82rem', color: '#64748b', fontWeight: '600' }}>
+                            {realParticipants.length > 0
+                                ? `현재 참여 중인 ${realParticipants.length}명 중에서 랜덤 추첨!`
+                                : '참여자가 없어 1~20번 중 랜덤 번호를 뽑습니다.'}
+                        </p>
+
+                        <div style={{
+                            padding: '22px 16px',
+                            borderRadius: '20px',
+                            background: rouletteWinner
+                                ? 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)'
+                                : 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+                            border: rouletteWinner ? '3px solid #f59e0b' : '2px solid #c4b5fd',
+                            marginBottom: '18px',
+                            boxShadow: rouletteWinner ? '0 8px 24px rgba(245,158,11,0.3)' : 'none'
+                        }}>
+                            <div style={{ fontSize: '0.82rem', fontWeight: '900', color: rouletteWinner ? '#b45309' : '#6d28d9', marginBottom: '4px' }}>
+                                {rouletteSpinning ? '두구두구두구... 🥁' : '🎉 오늘의 발표자 당첨!'}
+                            </div>
+                            <div style={{ fontSize: '2.4rem', fontWeight: '950', color: rouletteWinner ? '#92400e' : '#4c1d95', wordBreak: 'keep-all' }}>
+                                {rouletteDisplay || '...'}
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {rouletteWinner && !rouletteWinner.fallback && !isStockGame && (
+                                <button
+                                    type="button"
+                                    disabled={rouletteBonusGiven}
+                                    onClick={() => {
+                                        if (rouletteWinner.isOnline) {
+                                            if (socket && onlinePin) {
+                                                socket.emit('host:adjustScore', { pin: String(onlinePin).trim(), nickname: rouletteWinner.label, delta: 10 });
+                                            }
+                                            setOnlineParticipants(prev => prev.map(p => p.nickname === rouletteWinner.label ? { ...p, score: (Number(p.score) || 0) + 10 } : p));
+                                        } else if (rouletteWinner.rawNum !== undefined) {
+                                            adjustScore(rouletteWinner.rawNum, 10);
+                                        }
+                                        setRouletteBonusGiven(true);
+                                        try { playSound('correct'); } catch (e) {}
+                                    }}
+                                    style={{
+                                        padding: '10px 16px',
+                                        borderRadius: '14px',
+                                        border: 'none',
+                                        background: rouletteBonusGiven ? '#10b981' : 'linear-gradient(135deg, #f59e0b, #d97706)',
+                                        color: 'white',
+                                        fontWeight: '900',
+                                        fontSize: '0.92rem',
+                                        cursor: rouletteBonusGiven ? 'default' : 'pointer'
+                                    }}
+                                >
+                                    {rouletteBonusGiven ? '✅ 발표 보너스 +10점 지급 완료!' : '⭐ 발표 보너스 +10점 주기'}
+                                </button>
+                            )}
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                                <button
+                                    type="button"
+                                    disabled={rouletteSpinning}
+                                    onClick={startPresenterRoulette}
+                                    style={{
+                                        flex: 1,
+                                        padding: '10px 14px',
+                                        borderRadius: '14px',
+                                        border: 'none',
+                                        background: rouletteSpinning ? '#cbd5e1' : 'linear-gradient(135deg, #ec4899, #8b5cf6)',
+                                        color: 'white',
+                                        fontWeight: '900',
+                                        fontSize: '0.92rem',
+                                        cursor: rouletteSpinning ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    🔄 다시 뽑기
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={rouletteSpinning}
+                                    onClick={() => setShowRouletteModal(false)}
+                                    style={{
+                                        padding: '10px 18px',
+                                        borderRadius: '14px',
+                                        border: '1px solid #cbd5e1',
+                                        background: '#f8fafc',
+                                        color: '#475569',
+                                        fontWeight: '800',
+                                        cursor: rouletteSpinning ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    닫기
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
