@@ -32,6 +32,8 @@ export function BettingTeamFloor({
     onSelectTeamBet,
     onAdjustTeamAmount,
     onSetTeamAmount,
+    onToggleTeamCard,
+    onBuyTeamRumor,
     selectedLoanTeamId,
     onSelectLoanTeam,
     onBorrowLoan,
@@ -259,14 +261,14 @@ export function BettingTeamFloor({
                                     <span style={{ fontSize: '0.68rem', fontWeight: '900', color: '#475569', flexShrink: 0 }}>만</span>
                                 </div>
 
-                                {/* 빠른 금액 칩 */}
+                                {/* 빠른 금액 퍼센트 칩 (10%, 25%, 50%, 올인) */}
                                 {isHost && (
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '2px' }}>
                                         {[
-                                            { label: '+10', action: () => onAdjustTeamAmount(team.id, 10) },
-                                            { label: '+50', action: () => onAdjustTeamAmount(team.id, 50) },
-                                            { label: '올인', action: () => onSetTeamAmount(team.id, team.cash), hot: true },
-                                            { label: '0', action: () => onSetTeamAmount(team.id, 0) }
+                                            { label: '10%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.1)) : 0) },
+                                            { label: '25%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.25)) : 0) },
+                                            { label: '50%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.5)) : 0) },
+                                            { label: '올인', action: () => onSetTeamAmount(team.id, team.cash), hot: true }
                                         ].map((chip, cIdx) => (
                                             <button
                                                 key={cIdx}
@@ -286,6 +288,71 @@ export function BettingTeamFloor({
                                                 {chip.label}
                                             </button>
                                         ))}
+                                    </div>
+                                )}
+
+                                {/* 1회용 전략 카드 (2배 / 절반보험) + 속보 찌라시 (현금 20%) */}
+                                {isHost && (
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.25fr', gap: '3px', marginTop: '1px' }}>
+                                        <button
+                                            type="button"
+                                            disabled={team.usedDouble}
+                                            onClick={() => onToggleTeamCard?.(team.id, 'double')}
+                                            title={team.usedDouble ? '이미 사용한 2배 찬스 카드' : '1회용: 적중 시 수익 2배!'}
+                                            style={{
+                                                padding: '2px 2px',
+                                                borderRadius: '5px',
+                                                border: team.activeCard === 'double' ? '1.5px solid #ea580c' : '1px solid #cbd5e1',
+                                                background: team.usedDouble ? '#e2e8f0' : team.activeCard === 'double' ? '#ffedd5' : '#ffffff',
+                                                color: team.usedDouble ? '#94a3b8' : team.activeCard === 'double' ? '#c2410c' : '#475569',
+                                                fontSize: '0.63rem',
+                                                fontWeight: '900',
+                                                textDecoration: team.usedDouble ? 'line-through' : 'none',
+                                                cursor: team.usedDouble ? 'not-allowed' : 'pointer',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                        >
+                                            ⚡2배
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={team.usedInsurance}
+                                            onClick={() => onToggleTeamCard?.(team.id, 'insurance')}
+                                            title={team.usedInsurance ? '이미 사용한 절반 보험 카드' : '1회용: 실패 시 배팅금 50% 환급!'}
+                                            style={{
+                                                padding: '2px 2px',
+                                                borderRadius: '5px',
+                                                border: team.activeCard === 'insurance' ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
+                                                background: team.usedInsurance ? '#e2e8f0' : team.activeCard === 'insurance' ? '#e0f2fe' : '#ffffff',
+                                                color: team.usedInsurance ? '#94a3b8' : team.activeCard === 'insurance' ? '#0369a1' : '#475569',
+                                                fontSize: '0.63rem',
+                                                fontWeight: '900',
+                                                textDecoration: team.usedInsurance ? 'line-through' : 'none',
+                                                cursor: team.usedInsurance ? 'not-allowed' : 'pointer',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                        >
+                                            🛡️보험
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={!team.boughtRumor && team.cash <= 0}
+                                            onClick={() => onBuyTeamRumor?.(team.id)}
+                                            title={team.boughtRumor ? '구매한 찌라시 다시 보기' : `보유 현금의 20%(${formatManwon(Math.max(1, Math.round(team.cash * 0.2)))})로 비밀 찌라시 열람`}
+                                            style={{
+                                                padding: '2px 2px',
+                                                borderRadius: '5px',
+                                                border: team.boughtRumor ? '1.5px solid #7c3aed' : '1px solid #c4b5fd',
+                                                background: team.boughtRumor ? '#ede9fe' : '#faf5ff',
+                                                color: team.boughtRumor ? '#5b21b6' : '#7c3aed',
+                                                fontSize: '0.62rem',
+                                                fontWeight: '900',
+                                                cursor: (!team.boughtRumor && team.cash <= 0) ? 'not-allowed' : 'pointer',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                        >
+                                            {team.boughtRumor ? '🕵️열람' : '📰20%'}
+                                        </button>
                                     </div>
                                 )}
                             </div>
@@ -627,6 +694,10 @@ export function MobileTeamBetPanel({
     onSelectDraftChoice,
     draftAmount,
     onChangeDraftAmount,
+    draftCard,
+    onToggleDraftCard,
+    onBuyMobileRumor,
+    rumorText = '',
     onSubmitTeamBet,
     isEditing,
     onStartEdit
@@ -853,10 +924,10 @@ export function MobileTeamBetPanel({
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
                         {[
-                            { label: '+10만', action: () => onChangeDraftAmount(Math.min(maxCash, safeAmt + 10)) },
-                            { label: '+50만', action: () => onChangeDraftAmount(Math.min(maxCash, safeAmt + 50)) },
-                            { label: '올인', action: () => onChangeDraftAmount(maxCash), hot: true },
-                            { label: '0원', action: () => onChangeDraftAmount(0) }
+                            { label: '10%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.1)) : 0) },
+                            { label: '25%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.25)) : 0) },
+                            { label: '50%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.5)) : 0) },
+                            { label: '올인', action: () => onChangeDraftAmount(maxCash), hot: true }
                         ].map((chip, idx) => (
                             <button
                                 key={idx}
@@ -878,11 +949,83 @@ export function MobileTeamBetPanel({
                         ))}
                     </div>
 
+                    {/* 1회용 전략 카드 + 속보 찌라시 (보유 현금 20%) */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr', gap: '6px' }}>
+                        <button
+                            type="button"
+                            disabled={myTeam.usedDouble}
+                            onClick={() => onToggleDraftCard?.(draftCard === 'double' ? null : 'double')}
+                            style={{
+                                padding: '7px 4px',
+                                borderRadius: '9px',
+                                border: draftCard === 'double' ? '2px solid #ea580c' : '1px solid #cbd5e1',
+                                background: myTeam.usedDouble ? '#e2e8f0' : draftCard === 'double' ? '#ffedd5' : '#ffffff',
+                                color: myTeam.usedDouble ? '#94a3b8' : draftCard === 'double' ? '#c2410c' : '#334155',
+                                fontSize: '0.76rem',
+                                fontWeight: '900',
+                                textDecoration: myTeam.usedDouble ? 'line-through' : 'none',
+                                cursor: myTeam.usedDouble ? 'not-allowed' : 'pointer'
+                            }}
+                        >
+                            ⚡ 2배 찬스
+                        </button>
+                        <button
+                            type="button"
+                            disabled={myTeam.usedInsurance}
+                            onClick={() => onToggleDraftCard?.(draftCard === 'insurance' ? null : 'insurance')}
+                            style={{
+                                padding: '7px 4px',
+                                borderRadius: '9px',
+                                border: draftCard === 'insurance' ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                                background: myTeam.usedInsurance ? '#e2e8f0' : draftCard === 'insurance' ? '#e0f2fe' : '#ffffff',
+                                color: myTeam.usedInsurance ? '#94a3b8' : draftCard === 'insurance' ? '#0369a1' : '#334155',
+                                fontSize: '0.76rem',
+                                fontWeight: '900',
+                                textDecoration: myTeam.usedInsurance ? 'line-through' : 'none',
+                                cursor: myTeam.usedInsurance ? 'not-allowed' : 'pointer'
+                            }}
+                        >
+                            🛡️ 절반 보험
+                        </button>
+                        <button
+                            type="button"
+                            disabled={!myTeam.boughtRumor && maxCash <= 0}
+                            onClick={() => onBuyMobileRumor?.(myTeam.id)}
+                            style={{
+                                padding: '7px 4px',
+                                borderRadius: '9px',
+                                border: myTeam.boughtRumor ? '2px solid #7c3aed' : '1px solid #c4b5fd',
+                                background: myTeam.boughtRumor ? '#ede9fe' : '#faf5ff',
+                                color: '#6d28d9',
+                                fontSize: '0.75rem',
+                                fontWeight: '900',
+                                cursor: (!myTeam.boughtRumor && maxCash <= 0) ? 'not-allowed' : 'pointer'
+                            }}
+                        >
+                            {myTeam.boughtRumor ? '🕵️ 찌라시 완료' : `📰 찌라시(20%)`}
+                        </button>
+                    </div>
+
+                    {myTeam.boughtRumor && rumorText && (
+                        <div style={{
+                            background: '#faf5ff',
+                            border: '1.5px solid #c4b5fd',
+                            borderRadius: '10px',
+                            padding: '9px 11px',
+                            fontSize: '0.82rem',
+                            color: '#4c1d95',
+                            fontWeight: '800',
+                            lineHeight: 1.45
+                        }}>
+                            🕵️ <strong>여의도 비밀 찌라시:</strong> {rumorText}
+                        </div>
+                    )}
+
                     {/* 배팅 확정 버튼 */}
                     <button
                         type="button"
                         disabled={!draftChoice || safeAmt <= 0}
-                        onClick={() => onSubmitTeamBet(myTeam.id, draftChoice, safeAmt)}
+                        onClick={() => onSubmitTeamBet(myTeam.id, draftChoice, safeAmt, draftCard)}
                         style={{
                             width: '100%',
                             padding: '13px',

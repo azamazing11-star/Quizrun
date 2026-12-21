@@ -15,6 +15,83 @@ import {
 } from '../data/bettingOnFactData';
 import { BettingTeamFloor, TeamSettlementBoard, MobileTeamBetPanel, formatManwon } from './BettingTeamFloor';
 
+const DISCUSSION_TIMER_OPTIONS = [
+    { sec: 0, label: '타이머 없음' },
+    { sec: 60, label: '60초' },
+    { sec: 120, label: '2분' },
+    { sec: 180, label: '3분' },
+    { sec: 300, label: '5분' },
+    { sec: 600, label: '10분' }
+];
+
+function formatTimerMMSS(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function getSecretRumorText(newsObj) {
+    if (!newsObj) return '';
+    if (newsObj.economicLesson) {
+        return `핵심 관전 포인트 — ${newsObj.economicLesson}`;
+    }
+    return `${newsObj.stockName} (${newsObj.stockSector}) 관련 시장 핵심 변수에 주목하세요.`;
+}
+
+// 노래방 스타일 실시간 하이라이트 렌더러 (어절/구절 단위)
+function renderKaraokeText(text, baseOffset, activeCharIdx, isActiveTts) {
+    const str = String(text || '');
+    if (!isActiveTts || activeCharIdx < 0) return str;
+
+    // 2~3어절 또는 문장부호 단위로 자연스러운 구절 분할
+    const tokens = str.match(/\S+\s*/g) || [str];
+    const phrases = [];
+    let buf = '';
+    let wordCount = 0;
+    let cursor = baseOffset;
+
+    for (let i = 0; i < tokens.length; i++) {
+        buf += tokens[i];
+        wordCount++;
+        const endsClause = /[.,…!?;:·”"')]$/.test(tokens[i].trim());
+        if (wordCount >= 2 && (endsClause || buf.length >= 10 || wordCount >= 3 || i === tokens.length - 1)) {
+            phrases.push({ text: buf, start: cursor, end: cursor + buf.length });
+            cursor += buf.length;
+            buf = '';
+            wordCount = 0;
+        }
+    }
+    if (buf) {
+        phrases.push({ text: buf, start: cursor, end: cursor + buf.length });
+    }
+
+    return phrases.map((ph, idx) => {
+        const isCurrent = activeCharIdx >= ph.start && activeCharIdx < ph.end;
+        const isPassed = activeCharIdx >= ph.end;
+        return (
+            <span
+                key={idx}
+                style={{
+                    background: isCurrent
+                        ? 'linear-gradient(90deg, #fde047 0%, #facc15 100%)'
+                        : isPassed
+                            ? 'rgba(254, 240, 138, 0.38)'
+                            : 'transparent',
+                    color: isCurrent ? '#0f172a' : isPassed ? '#1e293b' : '#475569',
+                    borderRadius: isCurrent ? '6px' : '3px',
+                    padding: isCurrent ? '1px 3px' : '0',
+                    boxShadow: isCurrent ? '0 2px 8px rgba(250, 204, 21, 0.5)' : 'none',
+                    fontWeight: isCurrent ? '950' : undefined,
+                    transition: 'background 0.12s ease, color 0.12s ease'
+                }}
+            >
+                {ph.text}
+            </span>
+        );
+    });
+}
+
 function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []) {
     const safeCount = Math.max(2, Math.min(10, Number(count) || 5));
     const safeDefault = Math.max(0, Math.floor(Number(defaultCapital) || 100));
@@ -29,6 +106,10 @@ function createInitialTeams(count = 5, defaultCapital = 100, customCapitals = []
             betChoice: null,
             betAmount: 0,
             betSubmitted: false,
+            usedDouble: false,
+            usedInsurance: false,
+            activeCard: null, // null | 'double' | 'insurance'
+            boughtRumor: false,
             lastDelta: 0,
             lastResult: null
         };
@@ -221,14 +302,14 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             onClick={onToggle}
             title={isSpeaking ? '클릭하면 아나운서 일시정지' : '클릭하면 아나운서 다시 읽기'}
             style={{
-                width: '162px',
-                borderRadius: '14px',
+                width: '118px',
+                borderRadius: '12px',
                 overflow: 'hidden',
                 background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
-                border: isSpeaking ? '2.5px solid #ef4444' : '2px solid #334155',
+                border: isSpeaking ? '2px solid #ef4444' : '1.5px solid #334155',
                 boxShadow: isSpeaking
-                    ? '0 8px 20px rgba(239, 68, 68, 0.24), 0 4px 10px rgba(15, 23, 42, 0.28)'
-                    : '0 6px 16px rgba(15, 23, 42, 0.18)',
+                    ? '0 6px 16px rgba(239, 68, 68, 0.24), 0 3px 8px rgba(15, 23, 42, 0.28)'
+                    : '0 4px 12px rgba(15, 23, 42, 0.16)',
                 cursor: onToggle ? 'pointer' : 'default',
                 userSelect: 'none',
                 transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
@@ -236,7 +317,7 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             }}
         >
             {/* 상단 방송 스튜디오 화면 영역 */}
-            <div style={{ position: 'relative', width: '100%', height: '116px' }}>
+            <div style={{ position: 'relative', width: '100%', height: '82px' }}>
                 {/* ON AIR / 상태 배지 */}
                 <div style={{
                     position: 'absolute',
@@ -448,18 +529,18 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
 
             {/* 하단 뉴스 자막 바 (앵커 이름 + 상태) */}
             <div style={{
-                padding: '6px 10px',
+                padding: '4px 6px',
                 background: 'linear-gradient(90deg, #0f172a 0%, #1d4ed8 100%)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: '6px'
+                gap: '3px'
             }}>
-                <span style={{ color: '#ffffff', fontSize: '0.73rem', fontWeight: '900', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
-                    {isFemale ? '👩 ' : '👨 '}{anchorName}
+                <span style={{ color: '#ffffff', fontSize: '0.64rem', fontWeight: '900', letterSpacing: '-0.03em', whiteSpace: 'nowrap' }}>
+                    {isFemale ? '👩 ' : '👨 '}{anchorName.replace(' 앵커', '')}
                 </span>
                 <span style={{
-                    fontSize: '0.66rem',
+                    fontSize: '0.6rem',
                     fontWeight: '800',
                     color: isSpeaking ? '#fde047' : '#cbd5e1',
                     whiteSpace: 'nowrap'
@@ -529,18 +610,23 @@ export default function BettingOnFactGame({
     const [currentIndex, setCurrentIndex] = useState(0);
     const [showHint, setShowHint] = useState(false); // true = 쉬운 뉴스 모드
 
-    // 기본 화면 글자 크기 조절 (시원하고 큰 뉴스 본문 기본 1.24)
-    const [fontScale, setFontScale] = useState(1.24);
+    // 기본 화면 글자 크기 조절 (한 화면에 꽉 차게 기본 1.1)
+    const [fontScale, setFontScale] = useState(1.1);
 
     // 아나운서 TTS 상태 ('idle' | 'speaking' | 'paused')
     const [autoTts, setAutoTts] = useState(true);
     const [ttsStatus, setTtsStatus] = useState('idle');
     const [announcerGender, setAnnouncerGender] = useState('female'); // 라운드별 남/여 교대
-    // 아나운서 TTS 상태 (실제 뉴스 아나운서 속도 기본 1.2x)
-    const [ttsRate, setTtsRate] = useState(1.2);
+    // 아나운서 TTS 상태 (기본 1.5x 고속 아나운싱 + 노래방 스타일 실시간 글자 인덱스)
+    const [ttsRate, setTtsRate] = useState(1.5);
     const ttsRateRef = useRef(ttsRate);
     ttsRateRef.current = ttsRate;
     const ttsSessionRef = useRef(0);
+    const [ttsCharIndex, setTtsCharIndex] = useState(-1);
+    const ttsCharIndexRef = useRef(-1);
+    const ttsFullLengthRef = useRef(0);
+    const ttsLastBoundaryAtRef = useRef(0);
+    const ttsKaraokeTimerRef = useRef(null);
 
     // 조별 실전 배팅 & 사채업자 상태 (기본 5조, 조별 개별 초기 자금 설정 가능)
     const [teamCount, setTeamCount] = useState(5);
@@ -551,11 +637,24 @@ export default function BettingOnFactGame({
     const [loanSharkMsg, setLoanSharkMsg] = useState('필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!');
     const [loanHistory, setLoanHistory] = useState([]);
 
-    // 조별 모바일 QR 배팅 상태 (스마트폰 참가자 & 호스트 QR 모달)
+    // 조별 모바일 QR 배팅 상태 (스마트폰 참가자 & 호스트 QR 모달 + 중앙 결과 팝업 + 드럼롤 + 타이머 + 찌라시)
     const [showQrModal, setShowQrModal] = useState(false);
+    const [showResultPopup, setShowResultPopup] = useState(false);
+    const [revealCountdown, setRevealCountdown] = useState(null); // null | 3 | 2 | 1
+    const countdownTimerRef = useRef(null);
+
+    // 조별 토론 타이머 (60초 / 2분 / 3분 / 5분 / 10분)
+    const [discussionDurationSec, setDiscussionDurationSec] = useState(60);
+    const [timerLeftSec, setTimerLeftSec] = useState(60);
+    const [timerRunning, setTimerRunning] = useState(false);
+
+    // 여의도 비밀 찌라시 모달 (보유 현금 20% 구매)
+    const [rumorModalInfo, setRumorModalInfo] = useState(null); // { teamName, cost, text }
+
     const [myMobileTeamId, setMyMobileTeamId] = useState(null);
     const [mobileDraftChoice, setMobileDraftChoice] = useState(null);
     const [mobileDraftAmount, setMobileDraftAmount] = useState(20);
+    const [mobileDraftCard, setMobileDraftCard] = useState(null);
     const [mobileEditing, setMobileEditing] = useState(false);
 
     // 본인 베팅 상태
@@ -625,11 +724,17 @@ export default function BettingOnFactGame({
     // ==================== 아나운서 TTS 제어 로직 ====================
     const stopAnnouncer = useCallback(() => {
         ttsSessionRef.current += 1;
+        if (ttsKaraokeTimerRef.current) {
+            clearInterval(ttsKaraokeTimerRef.current);
+            ttsKaraokeTimerRef.current = null;
+        }
         if (typeof window !== 'undefined' && window.speechSynthesis) {
             try {
                 window.speechSynthesis.cancel();
             } catch (e) {}
         }
+        ttsCharIndexRef.current = -1;
+        setTtsCharIndex(-1);
         setTtsStatus('idle');
     }, []);
 
@@ -639,6 +744,10 @@ export default function BettingOnFactGame({
         try {
             synth.cancel();
         } catch (e) {}
+        if (ttsKaraokeTimerRef.current) {
+            clearInterval(ttsKaraokeTimerRef.current);
+            ttsKaraokeTimerRef.current = null;
+        }
 
         const sessionId = ++ttsSessionRef.current;
         const gender = roundIdx % 2 === 0 ? 'female' : 'male';
@@ -649,6 +758,10 @@ export default function BettingOnFactGame({
         const intro = `${newsObj.year}년 ${newsObj.month} 속보입니다.`;
         const cleanBody = String(bodyText || '').replace(/\n+/g, ' ');
         const fullText = `${intro} ${titleText}. ${cleanBody}`;
+        ttsFullLengthRef.current = fullText.length;
+        ttsCharIndexRef.current = 0;
+        ttsLastBoundaryAtRef.current = 0;
+        setTtsCharIndex(0);
 
         const startSpeak = () => {
             if (ttsSessionRef.current !== sessionId) return;
@@ -659,23 +772,69 @@ export default function BettingOnFactGame({
             if (picked && picked.voice) {
                 utter.voice = picked.voice;
             }
-            const baseRate = ttsRateRef.current || 1.2;
-            if (gender === 'male') {
-                utter.pitch = picked?.hasNativeGender ? 0.96 : 0.78;
-                utter.rate = Number(Math.max(0.8, Math.min(1.6, baseRate - 0.02)).toFixed(2));
-            } else {
-                utter.pitch = picked?.hasNativeGender ? 1.04 : 1.12;
-                utter.rate = Number(Math.max(0.8, Math.min(1.6, baseRate + 0.02)).toFixed(2));
-            }
+            const baseRate = ttsRateRef.current || 1.5;
+            const effectiveRate = gender === 'male'
+                ? Number(Math.max(0.8, Math.min(2.0, baseRate - 0.02)).toFixed(2))
+                : Number(Math.max(0.8, Math.min(2.0, baseRate + 0.02)).toFixed(2));
+            utter.pitch = gender === 'male'
+                ? (picked?.hasNativeGender ? 0.96 : 0.78)
+                : (picked?.hasNativeGender ? 1.04 : 1.12);
+            utter.rate = effectiveRate;
+
+            utter.onboundary = (ev) => {
+                if (ttsSessionRef.current !== sessionId) return;
+                if (typeof ev.charIndex === 'number' && ev.charIndex >= 0) {
+                    ttsLastBoundaryAtRef.current = Date.now();
+                    ttsCharIndexRef.current = ev.charIndex;
+                    setTtsCharIndex(ev.charIndex);
+                }
+            };
 
             utter.onstart = () => {
-                if (ttsSessionRef.current === sessionId) setTtsStatus('speaking');
+                if (ttsSessionRef.current !== sessionId) return;
+                setTtsStatus('speaking');
+                if (ttsKaraokeTimerRef.current) clearInterval(ttsKaraokeTimerRef.current);
+                const charsPerTick = (5.9 * effectiveRate) * 0.07; // 70ms 간격 부드러운 노래방 진행
+                ttsKaraokeTimerRef.current = setInterval(() => {
+                    if (ttsSessionRef.current !== sessionId) {
+                        clearInterval(ttsKaraokeTimerRef.current);
+                        ttsKaraokeTimerRef.current = null;
+                        return;
+                    }
+                    if (synth.paused) return;
+                    // 네이티브 onboundary가 최근 350ms 이내에 들어왔으면 네이티브 위치 우선
+                    if (Date.now() - ttsLastBoundaryAtRef.current < 350) return;
+                    const nextPos = Math.min(ttsFullLengthRef.current, ttsCharIndexRef.current + charsPerTick);
+                    ttsCharIndexRef.current = nextPos;
+                    setTtsCharIndex(Math.floor(nextPos));
+                }, 70);
             };
             utter.onend = () => {
-                if (ttsSessionRef.current === sessionId) setTtsStatus('idle');
+                if (ttsSessionRef.current === sessionId) {
+                    if (ttsKaraokeTimerRef.current) {
+                        clearInterval(ttsKaraokeTimerRef.current);
+                        ttsKaraokeTimerRef.current = null;
+                    }
+                    ttsCharIndexRef.current = -1;
+                    setTtsCharIndex(-1);
+                    setTtsStatus('idle');
+                    // 아나운서 낭독 종료 시 토론 타이머가 설정되어 있으면 자동 시작
+                    if (discussionDurationSec > 0) {
+                        setTimerLeftSec(prev => (prev > 0 ? prev : discussionDurationSec));
+                        setTimerRunning(true);
+                    }
+                }
             };
             utter.onerror = () => {
-                if (ttsSessionRef.current === sessionId) setTtsStatus('idle');
+                if (ttsSessionRef.current === sessionId) {
+                    if (ttsKaraokeTimerRef.current) {
+                        clearInterval(ttsKaraokeTimerRef.current);
+                        ttsKaraokeTimerRef.current = null;
+                    }
+                    ttsCharIndexRef.current = -1;
+                    setTtsCharIndex(-1);
+                    setTtsStatus('idle');
+                }
             };
 
             try {
@@ -717,6 +876,31 @@ export default function BettingOnFactGame({
             speakNewsArticle(currentNews, showHint, currentIndex);
         }
     };
+
+    // 조별 토론 타이머 카운트다운 이펙트
+    useEffect(() => {
+        if (!timerRunning || phase !== 'news' || discussionDurationSec <= 0) return;
+        const iv = setInterval(() => {
+            setTimerLeftSec(prev => {
+                if (prev <= 1) {
+                    setTimerRunning(false);
+                    try { playSound('wrong'); } catch (e) {}
+                    return 0;
+                }
+                if (prev <= 6) {
+                    try { playSound('step'); } catch (e) {}
+                }
+                return prev - 1;
+            });
+        }, 1000);
+        return () => clearInterval(iv);
+    }, [timerRunning, phase, discussionDurationSec]);
+
+    useEffect(() => {
+        return () => {
+            if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        };
+    }, []);
 
     // 뉴스 화면 진입 / 라운드 변경 / 쉬운 뉴스 전환 시 호스트에서 자동 음성 낭독
     useEffect(() => {
@@ -846,17 +1030,23 @@ export default function BettingOnFactGame({
                     });
                 }
                 if (event === 'betting_on_fact:team_bet' && payload && payload.teamId) {
-                    const { roundIndex, teamId, choice, amount } = payload;
+                    const { roundIndex, teamId, choice, amount, activeCard } = payload;
                     if (roundIndex !== stateRef.current.currentIndex || stateRef.current.phase !== 'news') return;
 
                     setTeams(prev => {
                         const next = prev.map(t => {
                             if (t.id !== Number(teamId)) return t;
                             const safeAmt = Math.max(0, Math.min(t.cash, Math.floor(Number(amount) || 0)));
+                            const validCard = (activeCard === 'double' && !t.usedDouble)
+                                ? 'double'
+                                : (activeCard === 'insurance' && !t.usedInsurance)
+                                    ? 'insurance'
+                                    : null;
                             return {
                                 ...t,
                                 betChoice: choice === 'UP' || choice === 'DOWN' ? choice : null,
                                 betAmount: safeAmt,
+                                activeCard: validCard,
                                 betSubmitted: Boolean((choice === 'UP' || choice === 'DOWN') && safeAmt > 0)
                             };
                         });
@@ -865,6 +1055,26 @@ export default function BettingOnFactGame({
                         broadcastGameState({ teams: next });
                         return next;
                     });
+                }
+                if (event === 'betting_on_fact:buy_rumor' && payload && payload.teamId) {
+                    const { roundIndex, teamId } = payload;
+                    if (roundIndex !== stateRef.current.currentIndex || stateRef.current.phase !== 'news') return;
+                    setTeams(prev => {
+                        const next = prev.map(t => {
+                            if (t.id !== Number(teamId) || t.boughtRumor || t.cash <= 0) return t;
+                            const cost = Math.max(1, Math.round(t.cash * 0.2));
+                            const nextCash = Math.max(0, t.cash - cost);
+                            return {
+                                ...t,
+                                cash: nextCash,
+                                betAmount: Math.min(t.betAmount, nextCash),
+                                boughtRumor: true
+                            };
+                        });
+                        broadcastGameState({ teams: next });
+                        return next;
+                    });
+                    try { playSound('correct'); } catch (e) {}
                 }
                 if (event === 'betting_on_fact:request_sync') {
                     broadcastGameState();
@@ -981,6 +1191,10 @@ export default function BettingOnFactGame({
         setTeams(freshTeams);
         setSelectedLoanTeamId(1);
         setLoanHistory([]);
+        setShowResultPopup(false);
+        setRevealCountdown(null);
+        setTimerLeftSec(discussionDurationSec);
+        setTimerRunning(false);
         const startLoanMsg = '필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!';
         setLoanSharkMsg(startLoanMsg);
 
@@ -1086,8 +1300,65 @@ export default function BettingOnFactGame({
         });
     };
 
+    // 조별 1회용 전략 카드 토글 (⚡2배 찬스 / 🛡️절반 보험)
+    const handleToggleTeamCard = (teamId, cardType) => {
+        if (!isHost || phase !== 'news') return;
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                if (cardType === 'double' && t.usedDouble) return t;
+                if (cardType === 'insurance' && t.usedInsurance) return t;
+                return { ...t, activeCard: t.activeCard === cardType ? null : cardType };
+            });
+            broadcastGameState({ teams: next });
+            return next;
+        });
+        playSound('submit');
+    };
+
+    // 조별 속보 찌라시 구매 (보유 현금의 20% 차감 후 비밀 힌트 열람)
+    const handleBuyTeamRumor = (teamId) => {
+        if (!isHost || phase !== 'news' || !currentNews) return;
+        const target = teams.find(t => t.id === teamId);
+        if (!target) return;
+        const text = getSecretRumorText(currentNews);
+        if (target.boughtRumor) {
+            setRumorModalInfo({ teamName: target.name, cost: 0, text, alreadyBought: true });
+            return;
+        }
+        if (target.cash <= 0) return;
+        const cost = Math.max(1, Math.round(target.cash * 0.2));
+        setTeams(prev => {
+            const next = prev.map(t => {
+                if (t.id !== teamId) return t;
+                const nextCash = Math.max(0, t.cash - cost);
+                return {
+                    ...t,
+                    cash: nextCash,
+                    betAmount: Math.min(t.betAmount, nextCash),
+                    boughtRumor: true
+                };
+            });
+            broadcastGameState({ teams: next });
+            return next;
+        });
+        playSound('correct');
+        setRumorModalInfo({ teamName: target.name, cost, text, alreadyBought: false });
+    };
+
+    // 스마트폰 참가자: 속보 찌라시 구매 요청 (현금 20%)
+    const handleBuyMobileRumor = (teamId) => {
+        if (phase !== 'news' || isHost || isScreen || !socket || !pin) return;
+        playSound('correct');
+        socket.emit('room:message', {
+            pin: String(pin).trim(),
+            event: 'betting_on_fact:buy_rumor',
+            payload: { roundIndex: currentIndex, teamId }
+        });
+    };
+
     // 스마트폰 참가자: 우리 조 배팅 확정 전송
-    const handleSubmitMobileTeamBet = (teamId, choice, amount) => {
+    const handleSubmitMobileTeamBet = (teamId, choice, amount, activeCard = null) => {
         if (phase !== 'news' || isHost || isScreen || !socket || !pin) return;
         setMobileEditing(false);
         setMyChoice(choice);
@@ -1100,6 +1371,7 @@ export default function BettingOnFactGame({
                 teamId,
                 choice,
                 amount,
+                activeCard,
                 submittedBy: nickname
             }
         });
@@ -1299,25 +1571,33 @@ export default function BettingOnFactGame({
             }
         });
 
-        // 조별 실전 배팅 정산 (사채 이자는 대출 시 100% 확정 적용되어 최종 종료 시 원리금 일괄 차감)
+        // 조별 실전 배팅 정산 (⚡2배 찬스: 적중 시 수익 2배 / 🛡️절반 보험: 실패 시 손실 50% 감면)
         const settledTeams = teams.map(t => {
             let nextCash = t.cash;
             let lastDelta = 0;
             let lastResult = 'none';
+            let usedDouble = Boolean(t.usedDouble);
+            let usedInsurance = Boolean(t.usedInsurance);
             if (t.betChoice && t.betAmount > 0) {
+                if (t.activeCard === 'double') usedDouble = true;
+                if (t.activeCard === 'insurance') usedInsurance = true;
                 if (t.betChoice === currentNews.answer) {
-                    nextCash += t.betAmount;
-                    lastDelta = t.betAmount;
+                    const gain = t.activeCard === 'double' ? t.betAmount * 2 : t.betAmount;
+                    nextCash += gain;
+                    lastDelta = gain;
                     lastResult = 'win';
                 } else {
-                    nextCash = Math.max(0, nextCash - t.betAmount);
-                    lastDelta = -t.betAmount;
+                    const loss = t.activeCard === 'insurance' ? Math.round(t.betAmount * 0.5) : t.betAmount;
+                    nextCash = Math.max(0, nextCash - loss);
+                    lastDelta = -loss;
                     lastResult = 'lose';
                 }
             }
             return {
                 ...t,
                 cash: nextCash,
+                usedDouble,
+                usedInsurance,
                 lastDelta,
                 lastResult
             };
@@ -1325,7 +1605,11 @@ export default function BettingOnFactGame({
 
         setTeams(settledTeams);
         setPlayerStats(nextStats);
+        setTimerRunning(false);
+        setRevealCountdown(null);
         setPhase('result');
+        setShowResultPopup(true);
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {}
         broadcastGameState({
             phase: 'result',
             playerStats: nextStats,
@@ -1333,9 +1617,45 @@ export default function BettingOnFactGame({
         });
     };
 
+    const handleRevealResultRef = useRef(handleRevealResult);
+    handleRevealResultRef.current = handleRevealResult;
+
+    // 🥁 3-2-1 드럼롤 카운트다운 후 드라마틱 결과 공개
+    const handleStartRevealCountdown = () => {
+        if (!isHost || !currentNews) return;
+        stopAnnouncer();
+        setTimerRunning(false);
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        let sec = 3;
+        setRevealCountdown(3);
+        try { playSound('step'); } catch (e) {}
+        countdownTimerRef.current = setInterval(() => {
+            sec -= 1;
+            if (sec >= 1) {
+                setRevealCountdown(sec);
+                try { playSound('step'); } catch (e) {}
+            } else {
+                clearInterval(countdownTimerRef.current);
+                countdownTimerRef.current = null;
+                setRevealCountdown(null);
+                handleRevealResultRef.current();
+            }
+        }, 720);
+    };
+
+    const handleSkipRevealCountdown = () => {
+        if (countdownTimerRef.current) {
+            clearInterval(countdownTimerRef.current);
+            countdownTimerRef.current = null;
+        }
+        setRevealCountdown(null);
+        handleRevealResultRef.current();
+    };
+
     const handleNextRound = () => {
         if (!isHost) return;
         stopAnnouncer();
+        setShowResultPopup(false);
         if (currentIndex + 1 < deck.length) {
             const nextIdx = currentIndex + 1;
             const clearedTeams = teams.map(t => ({
@@ -1343,11 +1663,15 @@ export default function BettingOnFactGame({
                 betChoice: null,
                 betAmount: 0,
                 betSubmitted: false,
+                activeCard: null,
+                boughtRumor: false,
                 lastDelta: 0,
-                lastInterest: 0,
                 lastResult: null
             }));
             setTeams(clearedTeams);
+            setTimerLeftSec(discussionDurationSec);
+            setTimerRunning(false);
+            setRumorModalInfo(null);
             setCurrentIndex(nextIdx);
             setPhase('news');
             setShowHint(false);
@@ -1677,6 +2001,32 @@ export default function BettingOnFactGame({
                                     }}
                                 >
                                     {cnt === 'ALL' ? `전체 (${filteredNewsPool.length})` : `${cnt}문제`}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.94rem', fontWeight: '900', color: '#1e293b' }}>⏱️ 토론 타이머:</span>
+                            {DISCUSSION_TIMER_OPTIONS.map(opt => (
+                                <button
+                                    key={opt.sec}
+                                    type="button"
+                                    onClick={() => {
+                                        setDiscussionDurationSec(opt.sec);
+                                        setTimerLeftSec(opt.sec);
+                                    }}
+                                    style={{
+                                        padding: '6px 11px',
+                                        borderRadius: '9px',
+                                        border: discussionDurationSec === opt.sec ? '2px solid #2563eb' : '1.5px solid #cbd5e1',
+                                        background: discussionDurationSec === opt.sec ? '#2563eb' : '#ffffff',
+                                        color: discussionDurationSec === opt.sec ? '#ffffff' : '#334155',
+                                        fontWeight: '850',
+                                        fontSize: '0.84rem',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    {opt.label}
                                 </button>
                             ))}
                         </div>
@@ -2339,8 +2689,9 @@ export default function BettingOnFactGame({
                     </span>
                 </div>
 
-                {/* 중앙: 호스트 전용 아나운서 음성(TTS) 컨트롤 */}
+                {/* 중앙: 호스트 전용 아나운서 음성(TTS) + 조별 토론 타이머 컨트롤 */}
                 {isHost && phase === 'news' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                     <div style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -2409,14 +2760,14 @@ export default function BettingOnFactGame({
                         <button
                             type="button"
                             onClick={() => {
-                                const nextRate = ttsRate < 1.1 ? 1.2 : ttsRate < 1.3 ? 1.35 : 1.0;
+                                const nextRate = ttsRate < 1.2 ? 1.5 : ttsRate < 1.6 ? 1.75 : ttsRate < 1.9 ? 1.2 : 1.5;
                                 setTtsRate(nextRate);
                                 ttsRateRef.current = nextRate;
                                 if (ttsStatus === 'speaking' && currentNews) {
                                     speakNewsArticle(currentNews, showHint, currentIndex);
                                 }
                             }}
-                            title="아나운서 낭독 속도 변경 (1.0x / 1.2x / 1.35x)"
+                            title="아나운서 낭독 속도 변경 (1.2x / 1.5x / 1.75x)"
                             style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -2454,6 +2805,98 @@ export default function BettingOnFactGame({
                         >
                             {autoTts ? <><Volume2 size={14} /> 자동 ON</> : <><VolumeX size={14} /> 자동 OFF</>}
                         </button>
+                    </div>
+
+                    {/* ⏱️ 조별 토론 타이머 (60초 / 2분 / 3분 / 5분 / 10분) */}
+                    <div style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '4px 9px',
+                        borderRadius: '11px',
+                        background: timerLeftSec === 0 && discussionDurationSec > 0
+                            ? 'rgba(220, 38, 38, 0.35)'
+                            : timerRunning && timerLeftSec <= 15
+                                ? 'rgba(245, 158, 11, 0.28)'
+                                : 'rgba(255,255,255,0.08)',
+                        border: timerRunning ? '1.5px solid #38bdf8' : '1px solid rgba(255,255,255,0.2)'
+                    }}>
+                        <select
+                            value={discussionDurationSec}
+                            onChange={(e) => {
+                                const nextSec = Number(e.target.value);
+                                setDiscussionDurationSec(nextSec);
+                                setTimerLeftSec(nextSec);
+                                setTimerRunning(false);
+                            }}
+                            style={{
+                                background: '#1e293b',
+                                color: '#e2e8f0',
+                                border: '1px solid rgba(255,255,255,0.22)',
+                                borderRadius: '6px',
+                                padding: '2px 4px',
+                                fontSize: '0.74rem',
+                                fontWeight: '850',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            {DISCUSSION_TIMER_OPTIONS.map(opt => (
+                                <option key={opt.sec} value={opt.sec}>{opt.label}</option>
+                            ))}
+                        </select>
+                        {discussionDurationSec > 0 && (
+                            <>
+                                <span style={{
+                                    fontFamily: 'monospace',
+                                    fontSize: '0.9rem',
+                                    fontWeight: '950',
+                                    color: timerLeftSec <= 10 ? '#fca5a5' : '#38bdf8',
+                                    minWidth: '46px',
+                                    textAlign: 'center'
+                                }}>
+                                    ⏱️{formatTimerMMSS(timerLeftSec)}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (timerLeftSec === 0) setTimerLeftSec(discussionDurationSec);
+                                        setTimerRunning(r => !r);
+                                    }}
+                                    style={{
+                                        padding: '3px 7px',
+                                        borderRadius: '6px',
+                                        border: 'none',
+                                        background: timerRunning ? '#f59e0b' : '#0284c7',
+                                        color: '#ffffff',
+                                        fontSize: '0.72rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    {timerRunning ? '⏸' : '▶'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTimerRunning(false);
+                                        setTimerLeftSec(discussionDurationSec);
+                                    }}
+                                    style={{
+                                        padding: '3px 6px',
+                                        borderRadius: '6px',
+                                        border: '1px solid rgba(255,255,255,0.25)',
+                                        background: 'rgba(255,255,255,0.1)',
+                                        color: '#e2e8f0',
+                                        fontSize: '0.72rem',
+                                        fontWeight: '900',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    ↻
+                                </button>
+                            </>
+                        )}
+                    </div>
                     </div>
                 )}
 
@@ -2579,14 +3022,14 @@ export default function BettingOnFactGame({
                     }}>
                         {/* 기사 바이라인 + 쉬운 뉴스 전환 버튼 */}
                         <div style={{
-                            padding: isWideHostView ? '14px 24px' : '10px 14px',
+                            padding: isWideHostView ? '8px 16px' : '10px 14px',
                             background: showHint ? '#fef3c7' : '#f8fafc',
                             borderBottom: showHint ? '1.5px solid #fde047' : '1.5px solid #e2e8f0',
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             flexWrap: 'wrap',
-                            gap: '8px'
+                            gap: '6px'
                         }}>
                             <div style={{
                                 display: 'flex',
@@ -2631,148 +3074,170 @@ export default function BettingOnFactGame({
                             )}
                         </div>
 
-                        {/* 대형 뉴스 본문 + 우측 하단 아나운서 PIP (제목-본문 밀착 + 큰 폰트) */}
-                        <div style={{
-                            padding: isWideHostView ? '14px 20px 14px' : '14px',
-                            flex: 1,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'flex-start',
-                            gap: '12px'
-                        }}>
-                            <h2 style={{
-                                margin: 0,
-                                fontSize: isWideHostView ? `${(fontScale * 1.28).toFixed(2)}rem` : '1.18rem',
-                                fontWeight: '950',
-                                color: showHint ? '#78350f' : '#0f172a',
-                                lineHeight: 1.32,
-                                wordBreak: 'keep-all'
-                            }}>
-                                {showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline}
-                            </h2>
+                        {/* 대형 뉴스 본문 + 우측 하단 콤팩트 아나운서 PIP (노래방 스타일 실시간 하이라이트) */}
+                        {(() => {
+                            const introStr = `${currentNews.year}년 ${currentNews.month} 속보입니다.`;
+                            const dispTitle = showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline;
+                            const dispBody = String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || ''));
+                            const titleOffset = introStr.length + 1;
+                            const bodyBaseOffset = titleOffset + String(dispTitle || '').length + 2;
+                            const isKaraokeActive = ttsStatus === 'speaking' || ttsStatus === 'paused';
+                            const paragraphs = dispBody.split('\n\n');
+                            let runningOffset = bodyBaseOffset;
 
-                            <div style={{
-                                display: 'flex',
-                                alignItems: 'flex-end',
-                                gap: '14px',
-                                flex: 1
-                            }}>
+                            return (
                                 <div style={{
+                                    padding: isWideHostView ? '10px 16px 12px' : '14px',
                                     flex: 1,
-                                    alignSelf: 'stretch',
                                     display: 'flex',
                                     flexDirection: 'column',
-                                    justifyContent: 'center',
-                                    gap: '12px',
-                                    fontSize: isWideHostView ? `${fontScale}rem` : '0.98rem',
-                                    color: '#1e293b',
-                                    lineHeight: 1.68,
-                                    wordBreak: 'keep-all',
-                                    background: showHint ? '#fefce8' : '#f8fafc',
-                                    padding: isWideHostView ? '16px 20px' : '12px',
-                                    borderRadius: '14px',
-                                    borderLeft: showHint ? '5px solid #f59e0b' : '5px solid #0f172a'
+                                    justifyContent: 'flex-start',
+                                    gap: '8px'
                                 }}>
-                                    {String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')).split('\n\n').map((para, pIdx) => (
-                                        <p key={pIdx} style={{ margin: 0 }}>
-                                            {para}
-                                        </p>
-                                    ))}
-                                </div>
+                                    <h2 style={{
+                                        margin: 0,
+                                        fontSize: isWideHostView ? `${(fontScale * 1.2).toFixed(2)}rem` : '1.15rem',
+                                        fontWeight: '950',
+                                        color: showHint ? '#78350f' : '#0f172a',
+                                        lineHeight: 1.28,
+                                        wordBreak: 'keep-all'
+                                    }}>
+                                        {renderKaraokeText(dispTitle, titleOffset, ttsCharIndex, isKaraokeActive)}
+                                    </h2>
 
-                                {/* 뉴스 본문 우측 하단: 상반신 남/녀 아나운서 립싱크 PIP + 상시 클릭 확대 QR */}
-                                {isWideHostView && (
-                                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px', flexShrink: 0 }}>
-                                        {joinUrl && (
-                                            <div
-                                                onClick={() => setShowQrModal(true)}
-                                                title="클릭하면 QR 코드가 크게 확대됩니다"
-                                                style={{
-                                                    background: '#ffffff',
-                                                    border: '2px solid #3b82f6',
-                                                    borderRadius: '14px',
-                                                    padding: '8px',
-                                                    display: 'flex',
-                                                    flexDirection: 'column',
-                                                    alignItems: 'center',
-                                                    gap: '4px',
-                                                    cursor: 'pointer',
-                                                    boxShadow: '0 6px 16px rgba(37, 99, 235, 0.16)',
-                                                    flexShrink: 0
-                                                }}
-                                            >
-                                                <QRCode value={joinUrl} size={94} />
-                                                <span style={{
-                                                    fontSize: '0.68rem',
-                                                    fontWeight: '950',
-                                                    color: '#ffffff',
-                                                    background: '#2563eb',
-                                                    padding: '2px 7px',
-                                                    borderRadius: '999px',
-                                                    whiteSpace: 'nowrap'
-                                                }}>
-                                                    🔍 QR 확대
-                                                </span>
-                                            </div>
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'flex-end',
+                                        gap: '10px',
+                                        flex: 1
+                                    }}>
+                                        <div style={{
+                                            flex: 1,
+                                            alignSelf: 'stretch',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            justifyContent: 'center',
+                                            gap: '8px',
+                                            fontSize: isWideHostView ? `${fontScale}rem` : '0.96rem',
+                                            color: '#1e293b',
+                                            lineHeight: 1.52,
+                                            wordBreak: 'keep-all',
+                                            background: showHint ? '#fefce8' : '#f8fafc',
+                                            padding: isWideHostView ? '11px 15px' : '12px',
+                                            borderRadius: '12px',
+                                            borderLeft: showHint ? '5px solid #f59e0b' : '5px solid #0f172a'
+                                        }}>
+                                            {paragraphs.map((para, pIdx) => {
+                                                const pStart = runningOffset;
+                                                runningOffset += para.length + 1;
+                                                return (
+                                                    <p key={pIdx} style={{ margin: 0 }}>
+                                                        {renderKaraokeText(para, pStart, ttsCharIndex, isKaraokeActive)}
+                                                    </p>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* 뉴스 본문 우측 하단: 콤팩트 남/녀 아나운서 립싱크 PIP */}
+                                        {isWideHostView && (
+                                            <NewsAnnouncerPIP
+                                                gender={announcerGender}
+                                                status={ttsStatus}
+                                                onToggle={isHost ? handleTogglePauseTts : undefined}
+                                            />
                                         )}
-                                        <NewsAnnouncerPIP
-                                            gender={announcerGender}
-                                            status={ttsStatus}
-                                            onToggle={isHost ? handleTogglePauseTts : undefined}
-                                        />
                                     </div>
-                                )}
-                            </div>
-                        </div>
+                                </div>
+                            );
+                        })()}
                     </div>
 
-                    {/* 우측 패널: 대표 예측 종목 & 당시 주가 + 관련주 시세판 + UP/DOWN 베팅 */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', justifyContent: 'space-between' }}>
-                        {/* 1. 오늘의 예측 대표주 & 당시 주가 */}
+                    {/* 우측 패널: 대표 예측 종목 & 당시 주가(+상시 QR) + 관련주 시세판 + 결과 확인 */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', justifyContent: 'space-between' }}>
+                        {/* 1. 오늘의 예측 대표주 & 당시 주가 + 우측 클릭 확대 QR */}
                         <div style={{
                             background: 'linear-gradient(135deg, #eff6ff 0%, #e0e7ff 100%)',
                             border: '2px solid #60a5fa',
                             borderRadius: '14px',
-                            padding: '10px 14px',
-                            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)'
+                            padding: '9px 12px',
+                            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px'
                         }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                                <span style={{ fontSize: '0.78rem', fontWeight: '950', color: '#2563eb' }}>
-                                    🎯 오늘의 예측 대표주
-                                </span>
-                                <span style={{
-                                    background: '#ffffff',
-                                    border: '1px solid #bfdbfe',
-                                    color: '#1d4ed8',
-                                    padding: '2px 8px',
-                                    borderRadius: '999px',
-                                    fontSize: '0.72rem',
-                                    fontWeight: '900'
-                                }}>
-                                    {currentNews.stockSector}
-                                </span>
-                            </div>
-
-                            <div style={{ fontSize: isWideHostView ? '1.25rem' : '1.15rem', fontWeight: '950', color: '#0f172a', lineHeight: 1.2 }}>
-                                {currentNews.stockName}
-                            </div>
-
-                            {currentNews.priceAtNews && (
-                                <div style={{
-                                    marginTop: '6px',
-                                    padding: '5px 10px',
-                                    borderRadius: '8px',
-                                    background: '#ffffff',
-                                    border: '1px solid #bfdbfe',
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center'
-                                }}>
-                                    <span style={{ fontSize: '0.76rem', fontWeight: '850', color: '#475569' }}>
-                                        📅 {currentNews.year}년 {currentNews.month} 당시 주가
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px', gap: '6px' }}>
+                                    <span style={{ fontSize: '0.76rem', fontWeight: '950', color: '#2563eb' }}>
+                                        🎯 오늘의 예측 대표주
                                     </span>
-                                    <span style={{ fontSize: '1rem', fontWeight: '950', color: '#0f172a' }}>
-                                        {currentNews.priceAtNews}
+                                    <span style={{
+                                        background: '#ffffff',
+                                        border: '1px solid #bfdbfe',
+                                        color: '#1d4ed8',
+                                        padding: '1px 7px',
+                                        borderRadius: '999px',
+                                        fontSize: '0.7rem',
+                                        fontWeight: '900'
+                                    }}>
+                                        {currentNews.stockSector}
+                                    </span>
+                                </div>
+
+                                <div style={{ fontSize: isWideHostView ? '1.16rem' : '1.1rem', fontWeight: '950', color: '#0f172a', lineHeight: 1.2 }}>
+                                    {currentNews.stockName}
+                                </div>
+
+                                {currentNews.priceAtNews && (
+                                    <div style={{
+                                        marginTop: '5px',
+                                        padding: '4px 8px',
+                                        borderRadius: '8px',
+                                        background: '#ffffff',
+                                        border: '1px solid #bfdbfe',
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center'
+                                    }}>
+                                        <span style={{ fontSize: '0.72rem', fontWeight: '850', color: '#475569' }}>
+                                            📅 {currentNews.year}.{currentNews.month} 주가
+                                        </span>
+                                        <span style={{ fontSize: '0.94rem', fontWeight: '950', color: '#0f172a' }}>
+                                            {currentNews.priceAtNews}
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+
+                            {isWideHostView && joinUrl && (
+                                <div
+                                    onClick={() => setShowQrModal(true)}
+                                    title="클릭하면 조별 모바일 배팅 QR이 크게 확대됩니다"
+                                    style={{
+                                        background: '#ffffff',
+                                        border: '2px solid #2563eb',
+                                        borderRadius: '11px',
+                                        padding: '5px',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '3px',
+                                        cursor: 'pointer',
+                                        flexShrink: 0,
+                                        boxShadow: '0 3px 10px rgba(37, 99, 235, 0.16)'
+                                    }}
+                                >
+                                    <QRCode value={joinUrl} size={62} />
+                                    <span style={{
+                                        fontSize: '0.62rem',
+                                        fontWeight: '950',
+                                        color: '#ffffff',
+                                        background: '#2563eb',
+                                        padding: '1px 6px',
+                                        borderRadius: '999px',
+                                        whiteSpace: 'nowrap'
+                                    }}>
+                                        🔍 QR 확대
                                     </span>
                                 </div>
                             )}
@@ -2835,6 +3300,10 @@ export default function BettingOnFactGame({
                                 onSelectDraftChoice={setMobileDraftChoice}
                                 draftAmount={mobileDraftAmount}
                                 onChangeDraftAmount={setMobileDraftAmount}
+                                draftCard={mobileDraftCard}
+                                onToggleDraftCard={setMobileDraftCard}
+                                onBuyMobileRumor={handleBuyMobileRumor}
+                                rumorText={getSecretRumorText(currentNews)}
                                 onSubmitTeamBet={handleSubmitMobileTeamBet}
                                 isEditing={mobileEditing}
                                 onStartEdit={() => {
@@ -2967,7 +3436,7 @@ export default function BettingOnFactGame({
                             return (
                                 <button
                                     type="button"
-                                    onClick={handleRevealResult}
+                                    onClick={handleStartRevealCountdown}
                                     style={{
                                         width: '100%',
                                         padding: '11px',
@@ -3012,6 +3481,8 @@ export default function BettingOnFactGame({
                     onSelectTeamBet={handleSelectTeamBet}
                     onAdjustTeamAmount={handleAdjustTeamAmount}
                     onSetTeamAmount={handleSetTeamAmount}
+                    onToggleTeamCard={handleToggleTeamCard}
+                    onBuyTeamRumor={handleBuyTeamRumor}
                     selectedLoanTeamId={selectedLoanTeamId}
                     onSelectLoanTeam={setSelectedLoanTeamId}
                     onBorrowLoan={handleBorrowLoan}
@@ -3267,6 +3738,242 @@ export default function BettingOnFactGame({
             {phase === 'result' && teams.length > 0 && (
                 <div style={{ marginTop: '14px' }}>
                     <TeamSettlementBoard teams={teams} />
+                </div>
+            )}
+
+            {/* 🥁 3-2-1 드럼롤 결과 공개 카운트다운 오버레이 */}
+            {revealCountdown !== null && (
+                <div
+                    onClick={handleSkipRevealCountdown}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'radial-gradient(circle at center, rgba(30, 41, 59, 0.94) 0%, rgba(2, 6, 23, 0.96) 100%)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '16px',
+                        color: '#ffffff',
+                        cursor: 'pointer',
+                        backdropFilter: 'blur(6px)'
+                    }}
+                >
+                    <div style={{ fontSize: '1.25rem', fontWeight: '900', color: '#fde047', letterSpacing: '0.06em' }}>
+                        🥁 두구두구두구… {currentNews?.stockName} 실제 주가는?!
+                    </div>
+                    <div style={{
+                        fontSize: '7.5rem',
+                        fontWeight: '950',
+                        lineHeight: 1,
+                        color: revealCountdown === 1 ? '#f87171' : revealCountdown === 2 ? '#fbbf24' : '#38bdf8',
+                        textShadow: '0 0 40px rgba(56, 189, 248, 0.6)'
+                    }}>
+                        {revealCountdown}
+                    </div>
+                    <div style={{ fontSize: '0.88rem', color: '#94a3b8', fontWeight: '800' }}>
+                        (화면을 클릭하면 즉시 공개합니다)
+                    </div>
+                </div>
+            )}
+
+            {/* 🕵️ 여의도 비공개 속보 찌라시 열람 모달 */}
+            {rumorModalInfo && (
+                <div
+                    onClick={() => setRumorModalInfo(null)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.78)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '16px',
+                        backdropFilter: 'blur(5px)'
+                    }}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                            maxWidth: '480px',
+                            width: '100%',
+                            background: 'linear-gradient(155deg, #1e1b4b 0%, #312e81 100%)',
+                            border: '2.5px solid #a78bfa',
+                            borderRadius: '24px',
+                            padding: '24px 26px',
+                            color: '#ffffff',
+                            boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '12px'
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '1.15rem', fontWeight: '950', color: '#fde047' }}>
+                                🕵️ 여의도 비공개 찌라시 ({rumorModalInfo.teamName} 전용)
+                            </span>
+                            <span style={{ fontSize: '0.78rem', fontWeight: '900', background: 'rgba(255,255,255,0.16)', padding: '3px 10px', borderRadius: '999px' }}>
+                                {rumorModalInfo.alreadyBought ? '재열람 (무료)' : `정보료 -${formatManwon(rumorModalInfo.cost)} (20%)`}
+                            </span>
+                        </div>
+                        <div style={{
+                            background: 'rgba(255,255,255,0.1)',
+                            border: '1px solid rgba(196, 181, 253, 0.45)',
+                            borderRadius: '14px',
+                            padding: '14px 16px',
+                            fontSize: '1rem',
+                            lineHeight: 1.6,
+                            fontWeight: '800',
+                            color: '#f5f3ff',
+                            wordBreak: 'keep-all'
+                        }}>
+                            “{rumorModalInfo.text}”
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setRumorModalInfo(null)}
+                            style={{
+                                width: '100%',
+                                padding: '11px',
+                                borderRadius: '12px',
+                                border: 'none',
+                                background: '#a78bfa',
+                                color: '#1e1b4b',
+                                fontWeight: '950',
+                                fontSize: '0.96rem',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            확인 완료 (닫기)
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* 화면 중앙 드라마틱 결과 팝업 (아무 곳이나 클릭하면 닫히고 상세 결과 화면 표시) */}
+            {showResultPopup && phase === 'result' && currentNews && (
+                <div
+                    onClick={() => setShowResultPopup(false)}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.82)',
+                        zIndex: 9999,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '20px',
+                        backdropFilter: 'blur(6px)',
+                        cursor: 'pointer'
+                    }}
+                >
+                    <div
+                        style={{
+                            width: '100%',
+                            maxWidth: '640px',
+                            borderRadius: '28px',
+                            padding: '32px 28px',
+                            background: isUpAnswer
+                                ? 'linear-gradient(145deg, #dc2626 0%, #991b1b 60%, #450a0a 100%)'
+                                : 'linear-gradient(145deg, #2563eb 0%, #1d4ed8 60%, #172554 100%)',
+                            border: isUpAnswer ? '3px solid #fca5a5' : '3px solid #93c5fd',
+                            color: '#ffffff',
+                            textAlign: 'center',
+                            boxShadow: '0 28px 70px rgba(0,0,0,0.55)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '14px'
+                        }}
+                    >
+                        <div style={{
+                            fontSize: '0.92rem',
+                            fontWeight: '900',
+                            background: 'rgba(255,255,255,0.18)',
+                            padding: '5px 16px',
+                            borderRadius: '999px',
+                            letterSpacing: '0.04em'
+                        }}>
+                            ROUND {currentIndex + 1} 실제 주가 결과 발표!
+                        </div>
+
+                        <div style={{ fontSize: '1.5rem', fontWeight: '950', color: '#fef08a' }}>
+                            {currentNews.stockName}
+                        </div>
+
+                        <div style={{
+                            fontSize: '3.2rem',
+                            fontWeight: '950',
+                            lineHeight: 1.1,
+                            textShadow: '0 6px 20px rgba(0,0,0,0.35)'
+                        }}>
+                            {isUpAnswer ? '📈 상승!' : '📉 하락!'} {currentNews.changePct}
+                        </div>
+
+                        {(currentNews.priceAtNews || currentNews.priceAfter) && (
+                            <div style={{
+                                fontSize: '1.15rem',
+                                fontWeight: '900',
+                                background: 'rgba(0,0,0,0.28)',
+                                padding: '8px 20px',
+                                borderRadius: '14px'
+                            }}>
+                                {currentNews.priceAtNews || ''} {currentNews.priceAfter ? `→ ${currentNews.priceAfter}` : ''}
+                            </div>
+                        )}
+
+                        {teams.length > 0 && (
+                            <div style={{
+                                width: '100%',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                justifyContent: 'center',
+                                gap: '8px',
+                                marginTop: '6px'
+                            }}>
+                                {teams.map(t => (
+                                    <div
+                                        key={t.id}
+                                        style={{
+                                            padding: '6px 12px',
+                                            borderRadius: '12px',
+                                            background: t.lastResult === 'win'
+                                                ? 'rgba(34, 197, 94, 0.28)'
+                                                : t.lastResult === 'lose'
+                                                    ? 'rgba(15, 23, 42, 0.45)'
+                                                    : 'rgba(255,255,255,0.14)',
+                                            border: t.lastResult === 'win'
+                                                ? '1.5px solid #86efac'
+                                                : '1px solid rgba(255,255,255,0.25)',
+                                            fontSize: '0.88rem',
+                                            fontWeight: '900'
+                                        }}
+                                    >
+                                        {t.name}:{' '}
+                                        {t.lastResult === 'win'
+                                            ? `🎯 +${formatManwon(t.lastDelta)}`
+                                            : t.lastResult === 'lose'
+                                                ? `💥 ${formatManwon(t.lastDelta)}`
+                                                : '미배팅'}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        <div style={{
+                            marginTop: '10px',
+                            fontSize: '0.9rem',
+                            fontWeight: '850',
+                            color: 'rgba(255,255,255,0.88)',
+                            background: 'rgba(0,0,0,0.25)',
+                            padding: '7px 18px',
+                            borderRadius: '999px'
+                        }}>
+                            👆 화면 아무 곳이나 클릭하면 상세 해설 & 순위표를 확인합니다
+                        </div>
+                    </div>
                 </div>
             )}
 
