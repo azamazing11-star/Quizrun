@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useGlobalSession } from '../context/GlobalSessionContext';
-import AirplaneGame from '../components/AirplaneGame';
+import PunchGame from '../components/PunchGame';
 
 export default function TimeAttack({ socket }) {
     const navigate = useNavigate();
@@ -26,7 +26,7 @@ export default function TimeAttack({ socket }) {
             background: 'radial-gradient(circle at center, #0f172a 0%, #020617 100%)',
             overflow: 'hidden'
         }}>
-            <AirplaneGame
+            <PunchGame
                 socket={socket}
                 pin={onlinePin}
                 isHost={!isSubScreen}

@@ -13,7 +13,10 @@ import {
     getSavedBettingNews,
     addCustomBettingNews
 } from '../data/bettingOnFactData';
-import { BettingTeamFloor, TeamSettlementBoard, MobileTeamBetPanel, formatManwon } from './BettingTeamFloor';
+import { BettingTeamFloor, TeamSettlementBoard, MobileTeamBetPanel, TeamAssetHistoryChart, formatManwon, roundToWonManwon } from './BettingTeamFloor';
+import BettingGuideModal from './BettingGuideModal';
+
+const DRAMATIC_PCT_MULTIPLIER = 10;
 
 const DISCUSSION_TIMER_OPTIONS = [
     { sec: 0, label: '타이머 없음' },
@@ -31,18 +34,320 @@ function formatTimerMMSS(sec) {
     return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+// 뉴스 진행 중 종목명 노출 방지용: stockName에서 마스킹할 기업명/영문명/별칭 추출
+const STOCK_MASK_SKIP_WORDS = new Set([
+    '관련주', '배그 관련주', '배터리 사업부', '유상증자 발표', '해명 발표 직후',
+    '올리브영 모회사', '5G 상용화 초기', '구', '현', '당시', '대표', '종목', '커스텀 종목'
+]);
+
+function extractStockAliases(newsObj) {
+    const raw = String(newsObj?.stockName || '').trim();
+    if (!raw) return [];
+    const parts = raw
+        .split(/[()\/·,&+]/)
+        .map(s => s.replace(/^(구|현)\s+/, '').trim())
+        .filter(Boolean);
+    const aliases = new Set();
+    for (const p of parts) {
+        if (p.length < 2 || STOCK_MASK_SKIP_WORDS.has(p)) continue;
+        if (/발표|초기|직후|관련주|사업부|모회사/.test(p) && p.split(/\s+/).length >= 2) continue;
+        aliases.add(p);
+        if (p.endsWith('지주') && p.length > 3) aliases.add(p.slice(0, -2));
+        if (p.startsWith('SK') && p.length > 3) aliases.add(p.slice(2));
+        if (p.startsWith('LG') && p.length > 3) aliases.add(p.slice(2));
+        if (p.startsWith('HD') && p.length > 3) aliases.add(p.slice(2));
+        if (p === '월트 디즈니') aliases.add('디즈니');
+        if (p === 'JYP Ent.') aliases.add('JYP');
+    }
+    return [...aliases].sort((a, b) => b.length - a.length);
+}
+
+// 뉴스 본문/헤드라인/찌라시에 대표 종목 이름이 등장하면 화면용 'XX'(또는 TTS용 마커)로 치환
+function maskStockNameInText(text, newsObj, replacement = 'XX') {
+    let out = String(text || '');
+    if (!out || !newsObj) return out;
+    const aliases = extractStockAliases(newsObj);
+    for (const alias of aliases) {
+        const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const isAscii = /^[A-Za-z0-9.\-\s]+$/.test(alias);
+        const re = isAscii ? new RegExp(`\\b${escaped}\\b`, 'gi') : new RegExp(escaped, 'gi');
+        out = out.replace(re, replacement);
+    }
+    return out;
+}
+
+// 방송국 묵음 처리 '삐-' 효과음 (아나운서 TTS 낭독 시에만 재생)
+let censorAudioCtx = null;
+function playCensorBeep(durationMs = 280) {
+    if (typeof window === 'undefined') return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!censorAudioCtx || censorAudioCtx.state === 'closed') {
+            censorAudioCtx = new AudioCtx();
+        }
+        if (censorAudioCtx.state === 'suspended') {
+            censorAudioCtx.resume().catch(() => {});
+        }
+        const now = censorAudioCtx.currentTime;
+        const durSec = Math.max(0.12, durationMs / 1000);
+        const osc = censorAudioCtx.createOscillator();
+        const gain = censorAudioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1000, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.18, now + 0.015);
+        gain.gain.setValueAtTime(0.18, now + durSec - 0.025);
+        gain.gain.linearRampToValueAtTime(0.0001, now + durSec);
+        osc.connect(gain);
+        gain.connect(censorAudioCtx.destination);
+        osc.start(now);
+        osc.stop(now + durSec + 0.01);
+    } catch (e) {}
+}
+
+// 주가 등락률 계산 (기본 1배 / 호스트 시크릿 10배 토글 시 10배)
+function getEffectiveChangeInfo(newsObj, isBoosted10x = false) {
+    const rawStr = String(newsObj?.changePct || '20');
+    const rawPctNum = Math.abs(parseFloat(rawStr.replace(/[^0-9.\-]/g, '')) || 20);
+    const mult = isBoosted10x ? DRAMATIC_PCT_MULTIPLIER : 1;
+    const appliedPctNum = Number((rawPctNum * mult).toFixed(1));
+    const isDown = newsObj?.answer === 'DOWN' || rawStr.trim().startsWith('-');
+    const sign = isDown ? '-' : '+';
+    return {
+        rawPctNum,
+        appliedPctNum,
+        appliedPctText: `${sign}${appliedPctNum}%`,
+        pctRatio: appliedPctNum / 100
+    };
+}
+
 function getSecretRumorText(newsObj) {
     if (!newsObj) return '';
     if (newsObj.economicLesson) {
-        return `핵심 관전 포인트 — ${newsObj.economicLesson}`;
+        return maskStockNameInText(`핵심 관전 포인트 — ${newsObj.economicLesson}`, newsObj, 'XX');
     }
-    return `${newsObj.stockName} (${newsObj.stockSector}) 관련 시장 핵심 변수에 주목하세요.`;
+    return `${newsObj.stockSector || '해당 섹터'} 관련 시장 핵심 변수에 주목하세요.`;
 }
 
-// 노래방 스타일 실시간 하이라이트 렌더러 (어절/구절 단위)
+// 영문 약어/외래어/한자 -> 자연스러운 한국어 발음 변환 테이블 (TTS 오발음 및 다국어 음성 언어 전환 방지)
+const TTS_HANJA_MAP = {
+    '美': '미국',
+    '中': '중국',
+    '日': '일본',
+    '韓': '한국',
+    '英': '영국',
+    '獨': '독일',
+    '佛': '프랑스',
+    '歐': '유럽',
+    '北': '북한'
+};
+
+const TTS_TERM_RULES = [
+    [/\bFA-50\b/gi, '에프에이 오십'],
+    [/\bKF-21\b/gi, '케이에프 이십일'],
+    [/\bLK-99\b/gi, '엘케이 구십구'],
+    [/\bK-POP\b/gi, '케이팝'],
+    [/\bK-/gi, '케이 '],
+    [/\bK2\b/gi, '케이투'],
+    [/\bK9\b/gi, '케이나인'],
+    [/\b5G\b/gi, '파이브지'],
+    [/\bDeepSeek\b/gi, '딥시크'],
+    [/\bMMORPG\b/gi, '엠엠오알피지'],
+    [/\bCAPEX\b/gi, '설비투자'],
+    [/\bTHAAD\b/gi, '사드'],
+    [/\bNature\b/gi, '네이처'],
+    [/\bHertz\b/gi, '허츠'],
+    [/\bUber\b/gi, '우버'],
+    [/\bZoom\b/gi, '줌'],
+    [/\bGold\b/gi, '골드'],
+    [/\bmRNA\b/gi, '엠알엔에이'],
+    [/\bCDMO\b/gi, '씨디엠오'],
+    [/\bFOMC\b/gi, '에프오엠씨'],
+    [/\bNATO\b/gi, '나토'],
+    [/\bOPEC\b/gi, '오펙'],
+    [/\bOLED\b/gi, '올레드'],
+    [/\bSCFI\b/gi, '상하이컨테이너운임지수'],
+    [/\bAWS\b/gi, '에이더블유에스'],
+    [/\bBTS\b/gi, '비티에스'],
+    [/\bCEO\b/gi, '씨이오'],
+    [/\bCPI\b/gi, '씨피아이'],
+    [/\bECB\b/gi, '유럽중앙은행'],
+    [/\bESG\b/gi, '이에스지'],
+    [/\bETF\b/gi, '이티에프'],
+    [/\bFDA\b/gi, '에프디에이'],
+    [/\bFed\b/g, '연준'],
+    [/\bGDP\b/gi, '지디피'],
+    [/\bGPT\b/gi, '지피티'],
+    [/\bGPU\b/gi, '지피유'],
+    [/\bHBM\b/gi, '에이치비엠'],
+    [/\bHMR\b/gi, '에이치엠알'],
+    [/\bIMO\b/gi, '아이엠오'],
+    [/\bIPO\b/gi, '아이피오'],
+    [/\bIRA\b/gi, '아이알에이'],
+    [/\bLNG\b/gi, '엘엔지'],
+    [/\bLTE\b/gi, '엘티이'],
+    [/\bODM\b/gi, '오디엠'],
+    [/\bOTT\b/gi, '오티티'],
+    [/\bPBR\b/gi, '피비알'],
+    [/\bPCR\b/gi, '피씨알'],
+    [/\bPER\b/gi, '피이알'],
+    [/\bSMR\b/gi, '에스엠알'],
+    [/\bSNS\b/gi, '에스엔에스'],
+    [/\bSUV\b/gi, '에스유브이'],
+    [/\bSVB\b/gi, '실리콘밸리은행'],
+    [/\bUSA\b/gi, '미국'],
+    [/\bWHO\b/gi, '세계보건기구'],
+    [/\bWTI\b/gi, '더블유티아이'],
+    [/\bAI\b/gi, '에이아이'],
+    [/\bAR\b/gi, '에이알'],
+    [/\bEU\b/gi, '유럽연합'],
+    [/\bEV\b/gi, '이브이'],
+    [/\bGO\b/g, '고'],
+    [/\bID\b/g, '아이디'],
+    [/\bIP\b/g, '아이피'],
+    [/\bIT\b/g, '아이티'],
+    [/\bOS\b/g, '오에스'],
+    [/\bPC\b/g, '피씨'],
+    [/\bPF\b/g, '피에프'],
+    [/\bvs\.?\b/gi, ' 대 ']
+];
+
+const TTS_LETTER_MAP = {
+    A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지',
+    H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔',
+    O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유',
+    V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '제트'
+};
+
+// 아나운서 음성 정제: 괄호/특수기호 제거 + 한자/영문 약어를 한국어 발음으로 변환
+function sanitizeForTTS(text) {
+    let result = String(text || '')
+        // 소괄호/대괄호/전각괄호 안의 내용 제거
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/（[^）]*）/g, ' ')
+        // 한자 -> 한국어
+        .replace(/[美中日韓英獨佛歐北]/g, ch => TTS_HANJA_MAP[ch] || ch)
+        // 단위 및 기호 한국어화
+        .replace(/%p\b/gi, '퍼센트포인트')
+        .replace(/(\d)\s*km\b/gi, '$1킬로미터')
+        .replace(/&/g, ' 앤 ');
+
+    for (const [pattern, replacement] of TTS_TERM_RULES) {
+        result = result.replace(pattern, replacement);
+    }
+
+    // 남은 단독 대문자 영문 약어(1~5글자)는 한국어 알파벳 발음으로 변환해 외국어 전환 방지
+    result = result.replace(/\b[A-Z]{1,5}\b/g, token =>
+        token.split('').map(ch => TTS_LETTER_MAP[ch] || ch).join('')
+    );
+
+    return result
+        // 하이픈/마이너스/중점/말줄임/따옴표/특수기호 제거 (단, 소수점 숫자 0.75%는 유지)
+        .replace(/[·…•~—–\-_\/\\|"'“”‘’*#@※★☆▶◀▲▼📈📉🎯📰💡🔥⚡🛡️🕵️]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+// 긴 아나운서 원고를 문장 단위로 안전하게 분할 (브라우저 TTS 장문 끊김/언어 깨짐 방지)
+function splitTextForTTS(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    const rawParts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+    const chunks = [];
+    let buffer = '';
+    for (const raw of rawParts) {
+        const part = raw.trim();
+        if (!part) continue;
+        if (buffer && (buffer.length + part.length > 110)) {
+            chunks.push(buffer);
+            buffer = part;
+        } else {
+            buffer = buffer ? `${buffer} ${part}` : part;
+        }
+    }
+    if (buffer) chunks.push(buffer);
+    return chunks;
+}
+
+// 연단위(12개월) 미니 주가 스파크라인 SVG (주가명과 가격 사이 콤팩트 표시)
+function MiniYearSparkline({ seed = 'stock', width = 62, height = 20 }) {
+    let h = 2166136261;
+    const s = String(seed || 'stock');
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    const pts = [];
+    let val = 50;
+    for (let m = 0; m < 12; m++) {
+        h = Math.imul(h ^ (m * 37 + 13), 16777619);
+        const delta = ((h >>> 0) % 21) - 10;
+        val = Math.max(12, Math.min(88, val + delta));
+        pts.push(val);
+    }
+    const minV = Math.min(...pts) - 4;
+    const maxV = Math.max(...pts) + 4;
+    const range = Math.max(1, maxV - minV);
+    const coords = pts.map((v, i) => ({
+        x: 2 + (i / 11) * (width - 4),
+        y: height - 2 - ((v - minV) / range) * (height - 4)
+    }));
+    const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+    const isPositive = pts[pts.length - 1] >= pts[0];
+    const stroke = isPositive ? '#ef4444' : '#2563eb';
+    const last = coords[coords.length - 1];
+
+    return (
+        <svg
+            width={width}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ display: 'block', flexShrink: 0 }}
+            title="최근 1년(연단위) 주가 흐름"
+        >
+            <line x1="2" y1={height / 2} x2={width - 2} y2={height / 2} stroke="#cbd5e1" strokeWidth="0.7" strokeDasharray="2 2" />
+            <path d={linePath} fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx={last.x} cy={last.y} r="2.1" fill={stroke} />
+        </svg>
+    );
+}
+
+// 화면 텍스트 내 'XX' 마스킹 부분을 검정 가림막 배지로 렌더링
+function renderMaskedSegments(str, keyPrefix = 'm') {
+    const text = String(str || '');
+    if (!text.includes('XX')) return text;
+    const parts = text.split(/(XX)/g);
+    return parts.map((part, i) => (
+        part === 'XX' ? (
+            <span
+                key={`${keyPrefix}_${i}`}
+                title="결과 공개 시 실제 종목명이 나타납니다"
+                style={{
+                    display: 'inline-block',
+                    background: '#0f172a',
+                    color: '#fde047',
+                    padding: '0 6px',
+                    margin: '0 2px',
+                    borderRadius: '5px',
+                    fontWeight: '950',
+                    letterSpacing: '0.08em',
+                    boxShadow: 'inset 0 0 0 1px rgba(253, 224, 71, 0.45)'
+                }}
+            >
+                XX
+            </span>
+        ) : (
+            <React.Fragment key={`${keyPrefix}_${i}`}>{part}</React.Fragment>
+        )
+    ));
+}
+
+// 노래방 스타일 실시간 하이라이트 렌더러 (어절/구절 단위 + 'XX' 가림막 유지)
 function renderKaraokeText(text, baseOffset, activeCharIdx, isActiveTts) {
     const str = String(text || '');
-    if (!isActiveTts || activeCharIdx < 0) return str;
+    if (!isActiveTts || activeCharIdx < 0) return renderMaskedSegments(str, 'idle');
 
     // 2~3어절 또는 문장부호 단위로 자연스러운 구절 분할
     const tokens = str.match(/\S+\s*/g) || [str];
@@ -86,7 +391,7 @@ function renderKaraokeText(text, baseOffset, activeCharIdx, isActiveTts) {
                     transition: 'background 0.12s ease, color 0.12s ease'
                 }}
             >
-                {ph.text}
+                {renderMaskedSegments(ph.text, `k_${idx}`)}
             </span>
         );
     });
@@ -216,7 +521,7 @@ function StockResultChart({ points = [100, 105, 110, 115, 120], isUp = true, cha
 }
 
 // 상반신 남/녀 뉴스 아나운서 립싱크 PIP 컴포넌트
-function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
+function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle, large = false }) {
     const isSpeaking = status === 'speaking';
     const isPaused = status === 'paused';
     const [mouthFrame, setMouthFrame] = useState(0);
@@ -302,13 +607,13 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             onClick={onToggle}
             title={isSpeaking ? '클릭하면 아나운서 일시정지' : '클릭하면 아나운서 다시 읽기'}
             style={{
-                width: '118px',
-                borderRadius: '12px',
+                width: large ? '230px' : '118px',
+                borderRadius: large ? '20px' : '12px',
                 overflow: 'hidden',
                 background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
-                border: isSpeaking ? '2px solid #ef4444' : '1.5px solid #334155',
+                border: isSpeaking ? '2.5px solid #ef4444' : '1.5px solid #334155',
                 boxShadow: isSpeaking
-                    ? '0 6px 16px rgba(239, 68, 68, 0.24), 0 3px 8px rgba(15, 23, 42, 0.28)'
+                    ? '0 10px 26px rgba(239, 68, 68, 0.32), 0 4px 12px rgba(15, 23, 42, 0.35)'
                     : '0 4px 12px rgba(15, 23, 42, 0.16)',
                 cursor: onToggle ? 'pointer' : 'default',
                 userSelect: 'none',
@@ -317,7 +622,7 @@ function NewsAnnouncerPIP({ gender = 'female', status = 'idle', onToggle }) {
             }}
         >
             {/* 상단 방송 스튜디오 화면 영역 */}
-            <div style={{ position: 'relative', width: '100%', height: '82px' }}>
+            <div style={{ position: 'relative', width: '100%', height: large ? '176px' : '82px' }}>
                 {/* ON AIR / 상태 배지 */}
                 <div style={{
                     position: 'absolute',
@@ -562,24 +867,39 @@ function getInvestorTier(accuracy) {
 }
 
 // 한국어 남/여 아나운서 보이스 스마트 선택 헬퍼
+// - kok-IN(콘칸어) 등 'ko'로 시작하는 비한국어 음성 차단 (/^ko($|[-_])/i)
+// - Multilingual 음성(예: HyunsuMultilingual)의 문장 중간 외국어 전환 버그 방지
 function selectKoreanVoice(gender = 'female') {
     if (typeof window === 'undefined' || !window.speechSynthesis) return null;
     const voices = window.speechSynthesis.getVoices() || [];
-    const koVoices = voices.filter(v => (v.lang || '').toLowerCase().startsWith('ko'));
+    const koVoices = voices.filter(v => /^ko($|[-_])/i.test((v.lang || '').trim()));
     if (koVoices.length === 0) return null;
 
-    const maleHints = ['injoon', 'hyunsu', 'bongjin', 'minsu', 'male', '남성', '남자'];
+    const isMultilingual = (v) => /multilingual/i.test(`${v.name || ''} ${v.voiceURI || ''}`);
+    const pureKoVoices = koVoices.filter(v => !isMultilingual(v));
+    const pool = pureKoVoices.length > 0 ? pureKoVoices : koVoices;
+
+    const maleHints = ['injoon', 'bongjin', 'minsu', 'hyunsu', 'male', '남성', '남자'];
     const femaleHints = ['sunhi', 'heami', 'yuna', 'sora', 'jiyun', 'female', '여성', '여자', 'google 한국의'];
 
+    const findByHints = (list, hints) => {
+        for (const h of hints) {
+            const match = list.find(v => (v.name || '').toLowerCase().includes(h));
+            if (match) return match;
+        }
+        return null;
+    };
+
     if (gender === 'male') {
-        const male = koVoices.find(v => maleHints.some(h => v.name.toLowerCase().includes(h)));
+        const male = findByHints(pool, maleHints);
         if (male) return { voice: male, hasNativeGender: true };
-        // 남성 보이스가 별도로 없으면 두 번째 한국어 음성 또는 첫 번째 음성 + 낮은 피치
-        return { voice: koVoices[1] || koVoices[0], hasNativeGender: false };
+        // 전용 남성 한국어 보이스가 없으면 안전한 한국어 기본 보이스에 낮은 피치 적용 (임의의 2번째 보이스 선택 금지)
+        const fallbackFemale = findByHints(pool, femaleHints) || pool[0];
+        return { voice: fallbackFemale, hasNativeGender: false };
     } else {
-        const female = koVoices.find(v => femaleHints.some(h => v.name.toLowerCase().includes(h)));
+        const female = findByHints(pool, femaleHints);
         if (female) return { voice: female, hasNativeGender: true };
-        return { voice: koVoices[0], hasNativeGender: false };
+        return { voice: pool[0], hasNativeGender: false };
     }
 }
 
@@ -601,7 +921,7 @@ export default function BettingOnFactGame({
     // 설정 필터 (호스트 전용)
     const [selectedYear, setSelectedYear] = useState('ALL');
     const [selectedCategory, setSelectedCategory] = useState('ALL');
-    const [roundCount, setRoundCount] = useState(5);
+    const [roundCount, setRoundCount] = useState('ALL');
     const [allowHint, setAllowHint] = useState(true);
 
     // 게임 진행 상태: 'setup' | 'news' | 'result' | 'final'
@@ -617,8 +937,8 @@ export default function BettingOnFactGame({
     const [autoTts, setAutoTts] = useState(true);
     const [ttsStatus, setTtsStatus] = useState('idle');
     const [announcerGender, setAnnouncerGender] = useState('female'); // 라운드별 남/여 교대
-    // 아나운서 TTS 상태 (기본 1.5x 고속 아나운싱 + 노래방 스타일 실시간 글자 인덱스)
-    const [ttsRate, setTtsRate] = useState(1.5);
+    // 아나운서 TTS 상태 (기본 2.0x 고속 아나운싱 + 노래방 스타일 실시간 글자 인덱스)
+    const [ttsRate, setTtsRate] = useState(2.0);
     const ttsRateRef = useRef(ttsRate);
     ttsRateRef.current = ttsRate;
     const ttsSessionRef = useRef(0);
@@ -627,29 +947,43 @@ export default function BettingOnFactGame({
     const ttsFullLengthRef = useRef(0);
     const ttsLastBoundaryAtRef = useRef(0);
     const ttsKaraokeTimerRef = useRef(null);
+    const ttsActiveUtteranceRef = useRef(null);
+    const [isBriefingFullscreen, setIsBriefingFullscreen] = useState(false);
 
     // 조별 실전 배팅 & 사채업자 상태 (기본 5조, 조별 개별 초기 자금 설정 가능)
     const [teamCount, setTeamCount] = useState(5);
     const [initialCapital, setInitialCapital] = useState(100);
     const [teamStartingCapitals, setTeamStartingCapitals] = useState([100, 100, 100, 100, 100]);
     const [teams, setTeams] = useState(() => createInitialTeams(5, 100));
+    const [teamAssetHistory, setTeamAssetHistory] = useState([]);
+    const [minorityBonusEnabled, setMinorityBonusEnabled] = useState(true);
     const [selectedLoanTeamId, setSelectedLoanTeamId] = useState(1);
     const [loanSharkMsg, setLoanSharkMsg] = useState('필요한 만큼 얼마든지 빌려주지. 단, 이자는 100%야!');
     const [loanHistory, setLoanHistory] = useState([]);
 
-    // 조별 모바일 QR 배팅 상태 (스마트폰 참가자 & 호스트 QR 모달 + 중앙 결과 팝업 + 드럼롤 + 타이머 + 찌라시)
+    // 게임 가이드(초기 설명창) 모달 - 배팅온팩트 실행 시 호스트에게 가장 먼저 표시
+    const [showGuideModal, setShowGuideModal] = useState(() => Boolean(isHost));
+
+    // 조별 모바일 QR 배팅 상태 (스마트폰 참가자 & 호스트 QR 모달 + 중앙 결과 팝업 + 정산 확대 팝업 + 드럼롤 + 타이머 + 찌라시)
     const [showQrModal, setShowQrModal] = useState(false);
     const [showResultPopup, setShowResultPopup] = useState(false);
+    const [showSettlementPopup, setShowSettlementPopup] = useState(false);
     const [revealCountdown, setRevealCountdown] = useState(null); // null | 3 | 2 | 1
     const countdownTimerRef = useRef(null);
 
-    // 조별 토론 타이머 (60초 / 2분 / 3분 / 5분 / 10분)
-    const [discussionDurationSec, setDiscussionDurationSec] = useState(60);
-    const [timerLeftSec, setTimerLeftSec] = useState(60);
+    // 조별 토론 타이머 (기본값: '타이머 없음' 0초 / 60초 / 2분 / 3분 / 5분 / 10분)
+    const [discussionDurationSec, setDiscussionDurationSec] = useState(0);
+    const discussionDurationSecRef = useRef(0);
+    discussionDurationSecRef.current = discussionDurationSec;
+    const [timerLeftSec, setTimerLeftSec] = useState(0);
     const [timerRunning, setTimerRunning] = useState(false);
 
     // 여의도 비밀 찌라시 모달 (보유 현금 20% 구매)
     const [rumorModalInfo, setRumorModalInfo] = useState(null); // { teamName, cost, text }
+
+    // 호스트 전용 시크릿 등락률 10배 토글 (기본 false = 원래 등락률 1배, 라운드 전환 시 자동 초기화)
+    const [secretBoost10x, setSecretBoost10x] = useState(false);
+    const [revealedBoost10x, setRevealedBoost10x] = useState(false);
 
     const [myMobileTeamId, setMyMobileTeamId] = useState(null);
     const [mobileDraftChoice, setMobileDraftChoice] = useState(null);
@@ -700,7 +1034,9 @@ export default function BettingOnFactGame({
         selectedYear,
         selectedCategory,
         teams,
-        loanSharkMsg
+        teamAssetHistory,
+        loanSharkMsg,
+        revealedBoost10x
     };
 
     useEffect(() => {
@@ -724,6 +1060,7 @@ export default function BettingOnFactGame({
     // ==================== 아나운서 TTS 제어 로직 ====================
     const stopAnnouncer = useCallback(() => {
         ttsSessionRef.current += 1;
+        ttsActiveUtteranceRef.current = null;
         if (ttsKaraokeTimerRef.current) {
             clearInterval(ttsKaraokeTimerRef.current);
             ttsKaraokeTimerRef.current = null;
@@ -736,6 +1073,25 @@ export default function BettingOnFactGame({
         ttsCharIndexRef.current = -1;
         setTtsCharIndex(-1);
         setTtsStatus('idle');
+        setIsBriefingFullscreen(false);
+    }, []);
+
+    const getFormattedNewsDate = useCallback((newsObj) => {
+        if (!newsObj) return '';
+        const yearNum = newsObj.year || 2023;
+        const rawMonth = String(newsObj.month || '1월');
+        const monthNum = parseInt(rawMonth.replace(/[^0-9]/g, ''), 10) || 1;
+        let dayNum = newsObj.day ? parseInt(String(newsObj.day).replace(/[^0-9]/g, ''), 10) : 0;
+        if (!dayNum || Number.isNaN(dayNum)) {
+            const seedStr = String(newsObj.id || newsObj.headline || `${yearNum}_${monthNum}`);
+            let hash = 0;
+            for (let i = 0; i < seedStr.length; i++) {
+                hash = ((hash << 5) - hash) + seedStr.charCodeAt(i);
+                hash |= 0;
+            }
+            dayNum = (Math.abs(hash) % 26) + 2; // 2일 ~ 27일 사이 일관된 날짜
+        }
+        return `${yearNum}년 ${monthNum}월 ${dayNum}일`;
     }, []);
 
     const speakNewsArticle = useCallback((newsObj, easyMode, roundIdx) => {
@@ -752,112 +1108,203 @@ export default function BettingOnFactGame({
         const sessionId = ++ttsSessionRef.current;
         const gender = roundIdx % 2 === 0 ? 'female' : 'male';
         setAnnouncerGender(gender);
+        if (isHost) setIsBriefingFullscreen(true);
 
-        const titleText = easyMode ? (newsObj.easyHeadline || newsObj.headline) : newsObj.headline;
-        const bodyText = easyMode ? (newsObj.easySummary || newsObj.easyHint || newsObj.summary) : newsObj.summary;
-        const intro = `${newsObj.year}년 ${newsObj.month} 속보입니다.`;
-        const cleanBody = String(bodyText || '').replace(/\n+/g, ' ');
-        const fullText = `${intro} ${titleText}. ${cleanBody}`;
-        ttsFullLengthRef.current = fullText.length;
+        const origTitle = easyMode ? (newsObj.easyHeadline || newsObj.headline) : newsObj.headline;
+        const origBody = String(easyMode ? (newsObj.easySummary || newsObj.easyHint || newsObj.summary) : (newsObj.summary || '')).replace(/\n+/g, ' ');
+        const dateLabel = getFormattedNewsDate(newsObj);
+        const intro = `${dateLabel} 뉴스입니다.`;
+
+        // 화면 표시용은 'XX', 아나운서 낭독용은 삐- 효과음 마커로 분리 치환
+        const displayTitle = maskStockNameInText(origTitle, newsObj, 'XX');
+        const displayBody = maskStockNameInText(origBody, newsObj, 'XX');
+        const displayFullText = `${intro} ${displayTitle}. ${displayBody}`;
+
+        const BEEP_TOKEN = '___BOF_BEEP___';
+        const beepTitle = maskStockNameInText(origTitle, newsObj, ` ${BEEP_TOKEN} `);
+        const beepBody = maskStockNameInText(origBody, newsObj, ` ${BEEP_TOKEN} `);
+        const rawSpokenWithBeeps = `${intro} ${beepTitle}. ${beepBody}`;
+
+        // 삐- 효과음 구간과 일반 텍스트 문장 구간을 순서대로 분해
+        const spokenItems = [];
+        let accLen = 0;
+        const beepSplitParts = rawSpokenWithBeeps.split(BEEP_TOKEN);
+        beepSplitParts.forEach((seg, sIdx) => {
+            const cleanSeg = sanitizeForTTS(seg);
+            if (cleanSeg) {
+                const subChunks = splitTextForTTS(cleanSeg);
+                for (const ch of subChunks) {
+                    spokenItems.push({ type: 'text', text: ch, offset: accLen });
+                    accLen += ch.length + 1;
+                }
+            }
+            if (sIdx < beepSplitParts.length - 1) {
+                spokenItems.push({ type: 'beep', offset: accLen });
+                accLen += 3;
+            }
+        });
+
+        const displayLen = Math.max(1, displayFullText.length);
+        const spokenLen = Math.max(1, accLen);
+        ttsFullLengthRef.current = displayLen;
         ttsCharIndexRef.current = 0;
         ttsLastBoundaryAtRef.current = 0;
         setTtsCharIndex(0);
 
-        const startSpeak = () => {
+        let hasStarted = false;
+        let fallbackTimer = null;
+
+        const finishSpeak = (triggerTimer) => {
             if (ttsSessionRef.current !== sessionId) return;
-            const utter = new SpeechSynthesisUtterance(fullText);
-            utter.lang = 'ko-KR';
-
-            const picked = selectKoreanVoice(gender);
-            if (picked && picked.voice) {
-                utter.voice = picked.voice;
+            ttsActiveUtteranceRef.current = null;
+            if (ttsKaraokeTimerRef.current) {
+                clearInterval(ttsKaraokeTimerRef.current);
+                ttsKaraokeTimerRef.current = null;
             }
-            const baseRate = ttsRateRef.current || 1.5;
-            const effectiveRate = gender === 'male'
-                ? Number(Math.max(0.8, Math.min(2.0, baseRate - 0.02)).toFixed(2))
-                : Number(Math.max(0.8, Math.min(2.0, baseRate + 0.02)).toFixed(2));
-            utter.pitch = gender === 'male'
-                ? (picked?.hasNativeGender ? 0.96 : 0.78)
-                : (picked?.hasNativeGender ? 1.04 : 1.12);
-            utter.rate = effectiveRate;
-
-            utter.onboundary = (ev) => {
-                if (ttsSessionRef.current !== sessionId) return;
-                if (typeof ev.charIndex === 'number' && ev.charIndex >= 0) {
-                    ttsLastBoundaryAtRef.current = Date.now();
-                    ttsCharIndexRef.current = ev.charIndex;
-                    setTtsCharIndex(ev.charIndex);
-                }
-            };
-
-            utter.onstart = () => {
-                if (ttsSessionRef.current !== sessionId) return;
-                setTtsStatus('speaking');
-                if (ttsKaraokeTimerRef.current) clearInterval(ttsKaraokeTimerRef.current);
-                const charsPerTick = (5.9 * effectiveRate) * 0.07; // 70ms 간격 부드러운 노래방 진행
-                ttsKaraokeTimerRef.current = setInterval(() => {
-                    if (ttsSessionRef.current !== sessionId) {
-                        clearInterval(ttsKaraokeTimerRef.current);
-                        ttsKaraokeTimerRef.current = null;
-                        return;
-                    }
-                    if (synth.paused) return;
-                    // 네이티브 onboundary가 최근 350ms 이내에 들어왔으면 네이티브 위치 우선
-                    if (Date.now() - ttsLastBoundaryAtRef.current < 350) return;
-                    const nextPos = Math.min(ttsFullLengthRef.current, ttsCharIndexRef.current + charsPerTick);
-                    ttsCharIndexRef.current = nextPos;
-                    setTtsCharIndex(Math.floor(nextPos));
-                }, 70);
-            };
-            utter.onend = () => {
-                if (ttsSessionRef.current === sessionId) {
-                    if (ttsKaraokeTimerRef.current) {
-                        clearInterval(ttsKaraokeTimerRef.current);
-                        ttsKaraokeTimerRef.current = null;
-                    }
-                    ttsCharIndexRef.current = -1;
-                    setTtsCharIndex(-1);
-                    setTtsStatus('idle');
-                    // 아나운서 낭독 종료 시 토론 타이머가 설정되어 있으면 자동 시작
-                    if (discussionDurationSec > 0) {
-                        setTimerLeftSec(prev => (prev > 0 ? prev : discussionDurationSec));
-                        setTimerRunning(true);
-                    }
-                }
-            };
-            utter.onerror = () => {
-                if (ttsSessionRef.current === sessionId) {
-                    if (ttsKaraokeTimerRef.current) {
-                        clearInterval(ttsKaraokeTimerRef.current);
-                        ttsKaraokeTimerRef.current = null;
-                    }
-                    ttsCharIndexRef.current = -1;
-                    setTtsCharIndex(-1);
-                    setTtsStatus('idle');
-                }
-            };
-
-            try {
-                synth.speak(utter);
-                setTtsStatus('speaking');
-            } catch (e) {
-                setTtsStatus('idle');
+            ttsCharIndexRef.current = -1;
+            setTtsCharIndex(-1);
+            setTtsStatus('idle');
+            setIsBriefingFullscreen(false);
+            if (triggerTimer && discussionDurationSecRef.current > 0) {
+                setTimerLeftSec(prev => (prev > 0 ? prev : discussionDurationSecRef.current));
+                setTimerRunning(true);
             }
         };
 
-        // 브라우저 보이스 목록 로딩 지연 대응
+        const startSpeak = () => {
+            if (hasStarted || ttsSessionRef.current !== sessionId) return;
+            hasStarted = true;
+            if (fallbackTimer) {
+                clearTimeout(fallbackTimer);
+                fallbackTimer = null;
+            }
+            if (spokenItems.length === 0) {
+                finishSpeak(false);
+                return;
+            }
+
+            const picked = selectKoreanVoice(gender);
+            const isRemoteVoice = Boolean(picked?.voice && picked.voice.localService === false);
+            const baseRate = ttsRateRef.current || 2.0;
+            // 클라우드/온라인 TTS는 2.0x 초과 시 음성이 깨지거나 다른 언어로 폴백되는 브라우저 버그가 있어 최대 2.0으로 제한
+            const maxSafeRate = isRemoteVoice ? 2.0 : 2.5;
+            const effectiveRate = gender === 'male'
+                ? Number(Math.max(0.8, Math.min(maxSafeRate, baseRate - 0.03)).toFixed(2))
+                : Number(Math.max(0.8, Math.min(maxSafeRate, baseRate)).toFixed(2));
+            const effectivePitch = gender === 'male'
+                ? (picked?.hasNativeGender ? 0.96 : 0.82)
+                : (picked?.hasNativeGender ? 1.02 : 1.08);
+
+            const speakChunk = (chunkIdx) => {
+                if (ttsSessionRef.current !== sessionId) return;
+                if (chunkIdx >= spokenItems.length) {
+                    finishSpeak(true);
+                    return;
+                }
+
+                const item = spokenItems[chunkIdx];
+                const baseSpokenOffset = item.offset;
+
+                // 종목명 위치에서는 방송국 '삐-' 효과음만 재생 후 다음 문장 이어서 낭독
+                if (item.type === 'beep') {
+                    const beepDisplayPos = Math.min(displayLen, Math.floor((baseSpokenOffset / spokenLen) * displayLen));
+                    if (beepDisplayPos > ttsCharIndexRef.current) {
+                        ttsCharIndexRef.current = beepDisplayPos;
+                        setTtsCharIndex(beepDisplayPos);
+                    }
+                    playCensorBeep(280);
+                    setTimeout(() => {
+                        if (ttsSessionRef.current !== sessionId) return;
+                        speakChunk(chunkIdx + 1);
+                    }, 310);
+                    return;
+                }
+
+                const chunkText = item.text;
+                const utter = new SpeechSynthesisUtterance(chunkText);
+                utter.lang = 'ko-KR';
+                if (picked && picked.voice) {
+                    utter.voice = picked.voice;
+                }
+                utter.pitch = effectivePitch;
+                utter.rate = effectiveRate;
+                ttsActiveUtteranceRef.current = utter;
+
+                utter.onboundary = (ev) => {
+                    if (ttsSessionRef.current !== sessionId) return;
+                    if (typeof ev.charIndex === 'number' && ev.charIndex >= 0) {
+                        ttsLastBoundaryAtRef.current = Date.now();
+                        const globalSpokenPos = baseSpokenOffset + ev.charIndex;
+                        const mappedPos = Math.min(displayLen, Math.floor((globalSpokenPos / spokenLen) * displayLen));
+                        ttsCharIndexRef.current = mappedPos;
+                        setTtsCharIndex(mappedPos);
+                    }
+                };
+
+                utter.onstart = () => {
+                    if (ttsSessionRef.current !== sessionId) return;
+                    setTtsStatus('speaking');
+                    const chunkStartDisplayPos = Math.min(displayLen, Math.floor((baseSpokenOffset / spokenLen) * displayLen));
+                    if (chunkStartDisplayPos > ttsCharIndexRef.current) {
+                        ttsCharIndexRef.current = chunkStartDisplayPos;
+                        setTtsCharIndex(chunkStartDisplayPos);
+                    }
+                    if (!ttsKaraokeTimerRef.current) {
+                        const charsPerTick = (5.9 * effectiveRate) * 0.07 * (displayLen / spokenLen);
+                        ttsKaraokeTimerRef.current = setInterval(() => {
+                            if (ttsSessionRef.current !== sessionId) {
+                                clearInterval(ttsKaraokeTimerRef.current);
+                                ttsKaraokeTimerRef.current = null;
+                                return;
+                            }
+                            if (synth.paused) return;
+                            if (Date.now() - ttsLastBoundaryAtRef.current < 350) return;
+                            const nextPos = Math.min(displayLen, ttsCharIndexRef.current + charsPerTick);
+                            ttsCharIndexRef.current = nextPos;
+                            setTtsCharIndex(Math.floor(nextPos));
+                        }, 70);
+                    }
+                };
+
+                utter.onend = () => {
+                    if (ttsSessionRef.current !== sessionId) return;
+                    speakChunk(chunkIdx + 1);
+                };
+
+                utter.onerror = (ev) => {
+                    if (ttsSessionRef.current !== sessionId) return;
+                    // interrupted/canceled 외 오류 시 남은 문장을 중단하고 깔끔히 정리
+                    if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
+                    finishSpeak(false);
+                };
+
+                try {
+                    synth.speak(utter);
+                    setTtsStatus('speaking');
+                } catch (e) {
+                    finishSpeak(false);
+                }
+            };
+
+            speakChunk(0);
+        };
+
+        // 브라우저 보이스 목록 로딩 지연 대응 (중복 실행 방지)
         const voices = synth.getVoices();
         if (voices && voices.length > 0) {
-            setTimeout(startSpeak, 120);
+            fallbackTimer = setTimeout(startSpeak, 120);
         } else {
             const onVoicesReady = () => {
                 synth.removeEventListener('voiceschanged', onVoicesReady);
                 startSpeak();
             };
             synth.addEventListener('voiceschanged', onVoicesReady);
-            setTimeout(startSpeak, 350);
+            fallbackTimer = setTimeout(() => {
+                synth.removeEventListener('voiceschanged', onVoicesReady);
+                startSpeak();
+            }, 350);
         }
-    }, []);
+    }, [getFormattedNewsDate, isHost]);
 
     const handleTogglePauseTts = () => {
         if (typeof window === 'undefined' || !window.speechSynthesis) return;
@@ -936,7 +1383,8 @@ export default function BettingOnFactGame({
             votes: overrides.votes !== undefined ? overrides.votes : cur.votes,
             playerStats: overrides.playerStats !== undefined ? overrides.playerStats : cur.playerStats,
             selectedYear: overrides.selectedYear !== undefined ? overrides.selectedYear : cur.selectedYear,
-            selectedCategory: overrides.selectedCategory !== undefined ? overrides.selectedCategory : cur.selectedCategory
+            selectedCategory: overrides.selectedCategory !== undefined ? overrides.selectedCategory : cur.selectedCategory,
+            revealedBoost10x: overrides.revealedBoost10x !== undefined ? overrides.revealedBoost10x : cur.revealedBoost10x
         };
 
         try {
@@ -966,7 +1414,9 @@ export default function BettingOnFactGame({
             if (payload.selectedYear !== undefined) setSelectedYear(payload.selectedYear);
             if (payload.selectedCategory !== undefined) setSelectedCategory(payload.selectedCategory);
             if (payload.teams !== undefined) setTeams(payload.teams);
+            if (payload.teamAssetHistory !== undefined) setTeamAssetHistory(payload.teamAssetHistory);
             if (payload.loanSharkMsg !== undefined) setLoanSharkMsg(payload.loanSharkMsg);
+            if (payload.revealedBoost10x !== undefined) setRevealedBoost10x(Boolean(payload.revealedBoost10x));
 
             if (payload.currentIndex !== undefined && payload.currentIndex !== stateRef.current.currentIndex) {
                 setCurrentIndex(payload.currentIndex);
@@ -1036,7 +1486,7 @@ export default function BettingOnFactGame({
                     setTeams(prev => {
                         const next = prev.map(t => {
                             if (t.id !== Number(teamId)) return t;
-                            const safeAmt = Math.max(0, Math.min(t.cash, Math.floor(Number(amount) || 0)));
+                            const safeAmt = Math.max(0, Math.min(t.cash, roundToWonManwon(amount)));
                             const validCard = (activeCard === 'double' && !t.usedDouble)
                                 ? 'double'
                                 : (activeCard === 'insurance' && !t.usedInsurance)
@@ -1062,8 +1512,8 @@ export default function BettingOnFactGame({
                     setTeams(prev => {
                         const next = prev.map(t => {
                             if (t.id !== Number(teamId) || t.boughtRumor || t.cash <= 0) return t;
-                            const cost = Math.max(1, Math.round(t.cash * 0.2));
-                            const nextCash = Math.max(0, t.cash - cost);
+                            const cost = roundToWonManwon(t.cash * 0.2);
+                            const nextCash = roundToWonManwon(Math.max(0, t.cash - cost));
                             return {
                                 ...t,
                                 cash: nextCash,
@@ -1188,7 +1638,13 @@ export default function BettingOnFactGame({
         scoredRoundRef.current = -1;
 
         const freshTeams = createInitialTeams(teamCount, initialCapital, teamStartingCapitals);
+        const initHistory = [{
+            round: 0,
+            label: '시작',
+            values: Object.fromEntries(freshTeams.map(t => [t.id, t.cash - t.debt]))
+        }];
         setTeams(freshTeams);
+        setTeamAssetHistory(initHistory);
         setSelectedLoanTeamId(1);
         setLoanHistory([]);
         setShowResultPopup(false);
@@ -1208,6 +1664,7 @@ export default function BettingOnFactGame({
             votes: {},
             playerStats: {},
             teams: freshTeams,
+            teamAssetHistory: initHistory,
             loanSharkMsg: startLoanMsg
         });
     };
@@ -1278,7 +1735,7 @@ export default function BettingOnFactGame({
         setTeams(prev => {
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
-                const nextAmt = Math.max(0, Math.min(t.cash, (t.betAmount || 0) + delta));
+                const nextAmt = roundToWonManwon(Math.max(0, Math.min(t.cash, (t.betAmount || 0) + delta)));
                 return { ...t, betAmount: nextAmt, betSubmitted: Boolean(t.betChoice && nextAmt > 0) };
             });
             broadcastGameState({ teams: next });
@@ -1288,11 +1745,11 @@ export default function BettingOnFactGame({
 
     const handleSetTeamAmount = (teamId, rawVal) => {
         if (!isHost || phase !== 'news') return;
-        const parsed = Math.max(0, Math.floor(Number(rawVal) || 0));
+        const parsed = Math.max(0, roundToWonManwon(rawVal));
         setTeams(prev => {
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
-                const clamped = Math.min(t.cash, parsed);
+                const clamped = roundToWonManwon(Math.min(t.cash, parsed));
                 return { ...t, betAmount: clamped, betSubmitted: Boolean(t.betChoice && clamped > 0) };
             });
             broadcastGameState({ teams: next });
@@ -1327,11 +1784,11 @@ export default function BettingOnFactGame({
             return;
         }
         if (target.cash <= 0) return;
-        const cost = Math.max(1, Math.round(target.cash * 0.2));
+        const cost = roundToWonManwon(target.cash * 0.2);
         setTeams(prev => {
             const next = prev.map(t => {
                 if (t.id !== teamId) return t;
-                const nextCash = Math.max(0, t.cash - cost);
+                const nextCash = roundToWonManwon(Math.max(0, t.cash - cost));
                 return {
                     ...t,
                     cash: nextCash,
@@ -1571,24 +2028,39 @@ export default function BettingOnFactGame({
             }
         });
 
-        // 조별 실전 배팅 정산 (⚡2배 찬스: 적중 시 수익 2배 / 🛡️절반 보험: 실패 시 손실 50% 감면)
+        // 등락률 기반 실전 정산 (기본 원래 등락률 1배, 호스트 시크릿 토글 활성화 시 10배) + ⚡2배 + 🛡️절반보험 + 🎯소수파 보너스(+20%)
+        const isBoosted = Boolean(secretBoost10x);
+        const { rawPctNum, appliedPctNum, pctRatio } = getEffectiveChangeInfo(currentNews, isBoosted);
+        const upTeamCnt = teams.filter(t => t.betChoice === 'UP' && t.betAmount > 0).length;
+        const downTeamCnt = teams.filter(t => t.betChoice === 'DOWN' && t.betAmount > 0).length;
+        const winSideCnt = currentNews.answer === 'UP' ? upTeamCnt : downTeamCnt;
+        const loseSideCnt = currentNews.answer === 'UP' ? downTeamCnt : upTeamCnt;
+        const minorityTriggered = Boolean(minorityBonusEnabled && winSideCnt > 0 && loseSideCnt > 0 && winSideCnt < loseSideCnt);
+
         const settledTeams = teams.map(t => {
-            let nextCash = t.cash;
+            let nextCash = roundToWonManwon(t.cash);
             let lastDelta = 0;
             let lastResult = 'none';
+            let lastMinorityBonus = false;
             let usedDouble = Boolean(t.usedDouble);
             let usedInsurance = Boolean(t.usedInsurance);
             if (t.betChoice && t.betAmount > 0) {
                 if (t.activeCard === 'double') usedDouble = true;
                 if (t.activeCard === 'insurance') usedInsurance = true;
                 if (t.betChoice === currentNews.answer) {
-                    const gain = t.activeCard === 'double' ? t.betAmount * 2 : t.betAmount;
-                    nextCash += gain;
+                    let gain = roundToWonManwon(t.betAmount * pctRatio);
+                    if (t.activeCard === 'double') gain = roundToWonManwon(gain * 2);
+                    if (minorityTriggered) {
+                        gain = roundToWonManwon(gain * 1.2);
+                        lastMinorityBonus = true;
+                    }
+                    nextCash = roundToWonManwon(nextCash + gain);
                     lastDelta = gain;
                     lastResult = 'win';
                 } else {
-                    const loss = t.activeCard === 'insurance' ? Math.round(t.betAmount * 0.5) : t.betAmount;
-                    nextCash = Math.max(0, nextCash - loss);
+                    let loss = roundToWonManwon(t.betAmount * pctRatio);
+                    if (t.activeCard === 'insurance') loss = roundToWonManwon(loss * 0.5);
+                    nextCash = roundToWonManwon(Math.max(0, nextCash - loss));
                     lastDelta = -loss;
                     lastResult = 'lose';
                 }
@@ -1598,13 +2070,29 @@ export default function BettingOnFactGame({
                 cash: nextCash,
                 usedDouble,
                 usedInsurance,
+                lastPrevCash: roundToWonManwon(t.cash),
                 lastDelta,
-                lastResult
+                lastResult,
+                lastMinorityBonus,
+                lastBetAmount: roundToWonManwon(t.betAmount || 0),
+                lastRawPct: rawPctNum,
+                lastAppliedPct: appliedPctNum
             };
         });
 
+        const nextHistory = [
+            ...teamAssetHistory,
+            {
+                round: currentIndex + 1,
+                label: `${currentIndex + 1}R`,
+                values: Object.fromEntries(settledTeams.map(t => [t.id, t.cash - t.debt]))
+            }
+        ];
+
         setTeams(settledTeams);
+        setTeamAssetHistory(nextHistory);
         setPlayerStats(nextStats);
+        setRevealedBoost10x(isBoosted);
         setTimerRunning(false);
         setRevealCountdown(null);
         setPhase('result');
@@ -1613,7 +2101,9 @@ export default function BettingOnFactGame({
         broadcastGameState({
             phase: 'result',
             playerStats: nextStats,
-            teams: settledTeams
+            teams: settledTeams,
+            teamAssetHistory: nextHistory,
+            revealedBoost10x: isBoosted
         });
     };
 
@@ -1656,6 +2146,9 @@ export default function BettingOnFactGame({
         if (!isHost) return;
         stopAnnouncer();
         setShowResultPopup(false);
+        setShowSettlementPopup(false);
+        setSecretBoost10x(false);
+        setRevealedBoost10x(false);
         if (currentIndex + 1 < deck.length) {
             const nextIdx = currentIndex + 1;
             const clearedTeams = teams.map(t => ({
@@ -1874,25 +2367,46 @@ export default function BettingOnFactGame({
                             연도별·섹터별 실제 뉴스와 아나운서 음성을 듣고 관련주의 <strong>상승(UP) · 하락(DOWN)</strong>을 맞혀보세요!
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => setShowAddModal(true)}
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '10px 16px',
-                            borderRadius: '12px',
-                            border: '1px solid rgba(255,255,255,0.28)',
-                            background: 'rgba(255,255,255,0.12)',
-                            color: '#ffffff',
-                            fontWeight: '850',
-                            fontSize: '0.9rem',
-                            cursor: 'pointer'
-                        }}
-                    >
-                        <Plus size={18} /> 나만의 뉴스 추가
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            onClick={() => setShowGuideModal(true)}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '10px 15px',
+                                borderRadius: '12px',
+                                border: '1.5px solid #fde047',
+                                background: 'rgba(250, 204, 21, 0.16)',
+                                color: '#fde047',
+                                fontWeight: '900',
+                                fontSize: '0.9rem',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            📖 게임 방법
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowAddModal(true)}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '10px 16px',
+                                borderRadius: '12px',
+                                border: '1px solid rgba(255,255,255,0.28)',
+                                background: 'rgba(255,255,255,0.12)',
+                                color: '#ffffff',
+                                fontWeight: '850',
+                                fontSize: '0.9rem',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            <Plus size={18} /> 나만의 뉴스 추가
+                        </button>
+                    </div>
                 </div>
 
                 {/* 필터 선택 카드 */}
@@ -2073,6 +2587,27 @@ export default function BettingOnFactGame({
                                 />
                                 🐣 쉬운 뉴스 전환 허용
                             </label>
+
+                            <label style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '0.88rem',
+                                fontWeight: '850',
+                                color: '#065f46',
+                                cursor: 'pointer',
+                                background: '#ecfdf5',
+                                border: '1px solid #6ee7b7',
+                                padding: '6px 14px',
+                                borderRadius: '10px'
+                            }}>
+                                <input
+                                    type="checkbox"
+                                    checked={minorityBonusEnabled}
+                                    onChange={(e) => setMinorityBonusEnabled(e.target.checked)}
+                                />
+                                🎯 소수파 역전 보너스 (+20%)
+                            </label>
                         </div>
                     </div>
 
@@ -2234,6 +2769,9 @@ export default function BettingOnFactGame({
                         </button>
                     </div>
                 </div>
+
+                {/* 초기 실행 게임 가이드 모달 */}
+                <BettingGuideModal open={showGuideModal} onClose={() => setShowGuideModal(false)} />
 
                 {/* 나만의 뉴스 추가 모달 */}
                 {showAddModal && (
@@ -2545,6 +3083,7 @@ export default function BettingOnFactGame({
                     {teams.length > 0 && (
                         <div style={{ marginTop: '16px', textAlign: 'left' }}>
                             <TeamSettlementBoard teams={teams} isFinal />
+                            <TeamAssetHistoryChart teams={teams} history={teamAssetHistory} />
                         </div>
                     )}
 
@@ -2687,6 +3226,46 @@ export default function BettingOnFactGame({
                     }}>
                         {catInfo.icon} {catInfo.label}
                     </span>
+                    {/* 호스트 전용 시크릿 신호 점: 빨강=상승 / 파랑=하락 · 클릭 시 외형 변화 없이 등락률 10배 <-> 1배 토글 */}
+                    {isHost && !isScreen && phase === 'news' && (
+                        <button
+                            type="button"
+                            onClick={() => setSecretBoost10x(prev => !prev)}
+                            aria-label="status-dot"
+                            style={{
+                                width: '10px',
+                                height: '10px',
+                                padding: 0,
+                                borderRadius: '50%',
+                                border: 'none',
+                                outline: 'none',
+                                background: currentNews.answer === 'UP' ? '#ef4444' : '#3b82f6',
+                                opacity: 0.55,
+                                boxShadow: 'none',
+                                cursor: 'pointer',
+                                flexShrink: 0
+                            }}
+                        />
+                    )}
+                    {isHost && (
+                        <button
+                            type="button"
+                            onClick={() => setShowGuideModal(true)}
+                            title="배팅온팩트 게임 방법 다시 보기"
+                            style={{
+                                padding: '5px 9px',
+                                borderRadius: '8px',
+                                border: '1px solid rgba(250, 204, 21, 0.45)',
+                                background: 'rgba(250, 204, 21, 0.14)',
+                                color: '#fde047',
+                                fontSize: '0.76rem',
+                                fontWeight: '900',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            📖 가이드
+                        </button>
+                    )}
                 </div>
 
                 {/* 중앙: 호스트 전용 아나운서 음성(TTS) + 조별 토론 타이머 컨트롤 */}
@@ -2760,14 +3339,14 @@ export default function BettingOnFactGame({
                         <button
                             type="button"
                             onClick={() => {
-                                const nextRate = ttsRate < 1.2 ? 1.5 : ttsRate < 1.6 ? 1.75 : ttsRate < 1.9 ? 1.2 : 1.5;
+                                const nextRate = ttsRate < 1.5 ? 1.5 : ttsRate < 2.0 ? 2.0 : ttsRate < 2.4 ? 2.5 : 1.2;
                                 setTtsRate(nextRate);
                                 ttsRateRef.current = nextRate;
                                 if (ttsStatus === 'speaking' && currentNews) {
                                     speakNewsArticle(currentNews, showHint, currentIndex);
                                 }
                             }}
-                            title="아나운서 낭독 속도 변경 (1.2x / 1.5x / 1.75x)"
+                            title="아나운서 낭독 속도 변경 (1.2x / 1.5x / 2.0x / 2.5x)"
                             style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -3074,11 +3653,17 @@ export default function BettingOnFactGame({
                             )}
                         </div>
 
-                        {/* 대형 뉴스 본문 + 우측 하단 콤팩트 아나운서 PIP (노래방 스타일 실시간 하이라이트) */}
+                        {/* 대형 뉴스 본문 + 우측 하단 콤팩트 아나운서 PIP (노래방 스타일 실시간 하이라이트 · 종목명 삐- 처리) */}
                         {(() => {
-                            const introStr = `${currentNews.year}년 ${currentNews.month} 속보입니다.`;
-                            const dispTitle = showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline;
-                            const dispBody = String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || ''));
+                            const introStr = `${getFormattedNewsDate(currentNews)} 뉴스입니다.`;
+                            const dispTitle = maskStockNameInText(
+                                showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline,
+                                currentNews
+                            );
+                            const dispBody = maskStockNameInText(
+                                String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')),
+                                currentNews
+                            );
                             const titleOffset = introStr.length + 1;
                             const bodyBaseOffset = titleOffset + String(dispTitle || '').length + 2;
                             const isKaraokeActive = ttsStatus === 'speaking' || ttsStatus === 'paused';
@@ -3154,27 +3739,28 @@ export default function BettingOnFactGame({
 
                     {/* 우측 패널: 대표 예측 종목 & 당시 주가(+상시 QR) + 관련주 시세판 + 결과 확인 */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', justifyContent: 'space-between' }}>
-                        {/* 1. 오늘의 예측 대표주 & 당시 주가 + 우측 클릭 확대 QR */}
+                        {/* 1. 오늘의 예측 대표주 (배팅 종료 전까지 종목명 비공개) + 우측 클릭 확대 QR */}
                         <div style={{
-                            background: 'linear-gradient(135deg, #eff6ff 0%, #e0e7ff 100%)',
-                            border: '2px solid #60a5fa',
+                            background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+                            border: '2px solid #6366f1',
                             borderRadius: '14px',
-                            padding: '9px 12px',
-                            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.08)',
+                            padding: '10px 12px',
+                            boxShadow: '0 4px 14px rgba(15, 23, 42, 0.18)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            gap: '10px'
+                            gap: '10px',
+                            color: '#ffffff'
                         }}>
                             <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px', gap: '6px' }}>
-                                    <span style={{ fontSize: '0.76rem', fontWeight: '950', color: '#2563eb' }}>
-                                        🎯 오늘의 예측 대표주
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '6px' }}>
+                                    <span style={{ fontSize: '0.76rem', fontWeight: '950', color: '#fde047' }}>
+                                        🔒 비공개 대표 종목
                                     </span>
                                     <span style={{
-                                        background: '#ffffff',
-                                        border: '1px solid #bfdbfe',
-                                        color: '#1d4ed8',
+                                        background: 'rgba(255,255,255,0.12)',
+                                        border: '1px solid rgba(199, 210, 254, 0.35)',
+                                        color: '#c7d2fe',
                                         padding: '1px 7px',
                                         borderRadius: '999px',
                                         fontSize: '0.7rem',
@@ -3184,29 +3770,39 @@ export default function BettingOnFactGame({
                                     </span>
                                 </div>
 
-                                <div style={{ fontSize: isWideHostView ? '1.16rem' : '1.1rem', fontWeight: '950', color: '#0f172a', lineHeight: 1.2 }}>
-                                    {currentNews.stockName}
+                                <div style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    fontSize: isWideHostView ? '1.14rem' : '1.06rem',
+                                    fontWeight: '950',
+                                    color: '#fde047',
+                                    background: '#020617',
+                                    border: '1.5px solid rgba(253, 224, 71, 0.45)',
+                                    padding: '4px 12px',
+                                    borderRadius: '8px',
+                                    letterSpacing: '0.08em',
+                                    lineHeight: 1.25
+                                }}>
+                                    <span>🔒 XX(비공개)</span>
                                 </div>
 
-                                {currentNews.priceAtNews && (
-                                    <div style={{
-                                        marginTop: '5px',
-                                        padding: '4px 8px',
-                                        borderRadius: '8px',
-                                        background: '#ffffff',
-                                        border: '1px solid #bfdbfe',
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center'
-                                    }}>
-                                        <span style={{ fontSize: '0.72rem', fontWeight: '850', color: '#475569' }}>
-                                            📅 {currentNews.year}.{currentNews.month} 주가
-                                        </span>
-                                        <span style={{ fontSize: '0.94rem', fontWeight: '950', color: '#0f172a' }}>
-                                            {currentNews.priceAtNews}
-                                        </span>
+                                <div style={{
+                                    marginTop: '6px',
+                                    padding: '5px 8px',
+                                    borderRadius: '8px',
+                                    background: 'rgba(255,255,255,0.08)',
+                                    border: '1px dashed rgba(148, 163, 184, 0.45)',
+                                    fontSize: '0.72rem',
+                                    fontWeight: '800',
+                                    color: '#cbd5e1',
+                                    lineHeight: 1.4
+                                }}>
+                                    <div>📅 {currentNews.year}.{currentNews.month} · 배팅 종료 후 결과 화면에서 실제 종목명과 주가가 공개됩니다!</div>
+                                    <div style={{ color: '#93c5fd', marginTop: '2px' }}>
+                                        📈 미니 그래프: 최근 1년(12개월) 흐름 · 꺾은선 점 1칸 = 1개월 주기
                                     </div>
-                                )}
+                                </div>
                             </div>
 
                             {isWideHostView && joinUrl && (
@@ -3215,7 +3811,7 @@ export default function BettingOnFactGame({
                                     title="클릭하면 조별 모바일 배팅 QR이 크게 확대됩니다"
                                     style={{
                                         background: '#ffffff',
-                                        border: '2px solid #2563eb',
+                                        border: '2px solid #6366f1',
                                         borderRadius: '11px',
                                         padding: '5px',
                                         display: 'flex',
@@ -3224,7 +3820,7 @@ export default function BettingOnFactGame({
                                         gap: '3px',
                                         cursor: 'pointer',
                                         flexShrink: 0,
-                                        boxShadow: '0 3px 10px rgba(37, 99, 235, 0.16)'
+                                        boxShadow: '0 3px 10px rgba(99, 102, 241, 0.25)'
                                     }}
                                 >
                                     <QRCode value={joinUrl} size={62} />
@@ -3232,7 +3828,7 @@ export default function BettingOnFactGame({
                                         fontSize: '0.62rem',
                                         fontWeight: '950',
                                         color: '#ffffff',
-                                        background: '#2563eb',
+                                        background: '#4f46e5',
                                         padding: '1px 6px',
                                         borderRadius: '999px',
                                         whiteSpace: 'nowrap'
@@ -3243,7 +3839,7 @@ export default function BettingOnFactGame({
                             )}
                         </div>
 
-                        {/* 2. 당시 함께 주목받은 관련주 & 주가 시세판 */}
+                        {/* 2. 당시 함께 움직인 관련주 & 1년(월별) 미니 그래프 시세판 */}
                         {relatedList.length > 0 && (
                             <div style={{
                                 background: '#ffffff',
@@ -3269,11 +3865,12 @@ export default function BettingOnFactGame({
                                                 border: '1px solid #e2e8f0'
                                             }}
                                         >
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0, flex: 1 }}>
                                                 <span style={{ fontSize: '0.82rem', fontWeight: '900', color: '#0f172a', whiteSpace: 'nowrap' }}>{rel.name}</span>
-                                                <span style={{ fontSize: '0.68rem', fontWeight: '700', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rel.tag}</span>
+                                                <span style={{ fontSize: '0.66rem', fontWeight: '700', color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rel.tag}</span>
                                             </div>
-                                            <span style={{ fontSize: '0.84rem', fontWeight: '950', color: '#1e3a8a', flexShrink: 0 }}>
+                                            <MiniYearSparkline seed={`${rel.name}_${currentNews.year}`} width={54} height={18} />
+                                            <span style={{ fontSize: '0.84rem', fontWeight: '950', color: '#1e3a8a', flexShrink: 0, marginLeft: '6px' }}>
                                                 {rel.price}
                                             </span>
                                         </div>
@@ -3540,7 +4137,7 @@ export default function BettingOnFactGame({
                             </div>
 
                             <div style={{ fontSize: isWideHostView ? '2.2rem' : '1.65rem', fontWeight: '950', letterSpacing: '-0.5px' }}>
-                                {isUpAnswer ? '📈 주가 상승! (UP)' : '📉 주가 하락! (DOWN)'} · {currentNews.changePct}
+                                {isUpAnswer ? '📈 주가 상승! (UP)' : '📉 주가 하락! (DOWN)'} · {getEffectiveChangeInfo(currentNews, revealedBoost10x).appliedPctText}
                             </div>
 
                             {!isScreen && myChoice && (
@@ -3627,7 +4224,7 @@ export default function BettingOnFactGame({
                         <StockResultChart
                             points={currentNews.chartPoints}
                             isUp={isUpAnswer}
-                            changePct={currentNews.changePct}
+                            changePct={getEffectiveChangeInfo(currentNews, revealedBoost10x).appliedPctText}
                             priceAtNews={currentNews.priceAtNews}
                             priceAfter={currentNews.priceAfter}
                         />
@@ -3741,6 +4338,218 @@ export default function BettingOnFactGame({
                 </div>
             )}
 
+            {/* 📺 풀스크린 속보 브리핑 모드 (뉴스 시작 시 지문 + 아나운서 전체 화면 표시 -> 끝나면 자동 복귀) */}
+            {isHost && phase === 'news' && isBriefingFullscreen && currentNews && (() => {
+                const newsDateLabel = getFormattedNewsDate(currentNews);
+                const introStr = `${newsDateLabel} 뉴스입니다.`;
+                const dispTitle = maskStockNameInText(
+                    showHint ? (currentNews.easyHeadline || currentNews.headline) : currentNews.headline,
+                    currentNews
+                );
+                const dispBody = maskStockNameInText(
+                    String(showHint ? (currentNews.easySummary || currentNews.easyHint || currentNews.summary) : (currentNews.summary || '')),
+                    currentNews
+                );
+                const titleOffset = introStr.length + 1;
+                const bodyBaseOffset = titleOffset + String(dispTitle || '').length + 2;
+                const isKaraokeActive = ttsStatus === 'speaking' || ttsStatus === 'paused';
+                const paragraphs = dispBody.split('\n\n');
+                let runningOffset = bodyBaseOffset;
+
+                return (
+                    <div style={{
+                        position: 'fixed',
+                        inset: 0,
+                        zIndex: 9990,
+                        background: 'linear-gradient(155deg, #0b1120 0%, #0f172a 55%, #1e293b 100%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        padding: '24px 36px',
+                        boxSizing: 'border-box',
+                        gap: '20px'
+                    }}>
+                        {/* 상단 뉴스룸 속보 헤더 */}
+                        <div style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '10px',
+                            borderBottom: '2px solid rgba(56, 189, 248, 0.35)',
+                            paddingBottom: '14px'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                <span style={{ background: '#dc2626', color: '#ffffff', padding: '6px 14px', borderRadius: '999px', fontSize: '0.96rem', fontWeight: '950', letterSpacing: '0.04em' }}>
+                                    🔴 BREAKING NEWS · ROUND {currentIndex + 1}/{deck.length}
+                                </span>
+                                <span style={{ background: 'rgba(253, 224, 71, 0.22)', border: '1.5px solid #fde047', color: '#fde047', padding: '6px 15px', borderRadius: '10px', fontSize: '1.08rem', fontWeight: '950' }}>
+                                    📅 {newsDateLabel}
+                                </span>
+                                <span style={{ background: 'rgba(255,255,255,0.12)', color: '#e2e8f0', padding: '6px 14px', borderRadius: '10px', fontSize: '0.96rem', fontWeight: '850' }}>
+                                    {catInfo.icon} {catInfo.label} · 🔒 비공개 종목
+                                </span>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <button
+                                    type="button"
+                                    onClick={handleTogglePauseTts}
+                                    style={{ padding: '8px 14px', borderRadius: '10px', border: 'none', background: ttsStatus === 'speaking' ? '#f59e0b' : '#10b981', color: '#ffffff', fontWeight: '900', fontSize: '0.9rem', cursor: 'pointer' }}
+                                >
+                                    {ttsStatus === 'speaking' ? '⏸ 일시정지' : '▶ 계속 듣기'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsBriefingFullscreen(false)}
+                                    style={{ padding: '8px 16px', borderRadius: '10px', border: '1.5px solid #38bdf8', background: '#0284c7', color: '#ffffff', fontWeight: '950', fontSize: '0.92rem', cursor: 'pointer' }}
+                                >
+                                    ⏭️ 브리핑 닫고 배팅 화면으로
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 중앙: 초대형 뉴스 지문 + 우측 대형 아나운서 */}
+                        <div style={{
+                            flex: 1,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '28px',
+                            minHeight: 0
+                        }}>
+                            <div style={{
+                                flex: 1,
+                                background: '#ffffff',
+                                borderRadius: '24px',
+                                padding: '30px 36px',
+                                boxShadow: '0 20px 50px rgba(0,0,0,0.45)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '20px',
+                                maxHeight: '100%',
+                                overflowY: 'auto'
+                            }}>
+                                <div style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    alignSelf: 'flex-start',
+                                    padding: '6px 14px',
+                                    borderRadius: '999px',
+                                    background: '#eff6ff',
+                                    border: '1.5px solid #93c5fd',
+                                    color: '#1d4ed8',
+                                    fontSize: '1.02rem',
+                                    fontWeight: '950'
+                                }}>
+                                    <span>📅 {newsDateLabel} 뉴스</span>
+                                    <span style={{ color: '#64748b', fontSize: '0.9rem' }}>· {catInfo.label}</span>
+                                </div>
+
+                                <h1 style={{
+                                    margin: 0,
+                                    fontSize: '2.15rem',
+                                    fontWeight: '950',
+                                    color: '#0f172a',
+                                    lineHeight: 1.32,
+                                    wordBreak: 'keep-all'
+                                }}>
+                                    {renderKaraokeText(dispTitle, titleOffset, ttsCharIndex, isKaraokeActive)}
+                                </h1>
+
+                                <div style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '16px',
+                                    fontSize: '1.55rem',
+                                    color: '#1e293b',
+                                    lineHeight: 1.72,
+                                    wordBreak: 'keep-all',
+                                    background: '#f8fafc',
+                                    padding: '22px 26px',
+                                    borderRadius: '18px',
+                                    borderLeft: '7px solid #0f172a'
+                                }}>
+                                    {paragraphs.map((para, pIdx) => {
+                                        const pStart = runningOffset;
+                                        runningOffset += para.length + 1;
+                                        return (
+                                            <p key={pIdx} style={{ margin: 0 }}>
+                                                {renderKaraokeText(para, pStart, ttsCharIndex, isKaraokeActive)}
+                                            </p>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+                                <NewsAnnouncerPIP
+                                    gender={announcerGender}
+                                    status={ttsStatus}
+                                    onToggle={handleTogglePauseTts}
+                                    large
+                                />
+                                <div style={{ fontSize: '0.84rem', color: '#94a3b8', fontWeight: '800', textAlign: 'center' }}>
+                                    낭독이 끝나면 자동으로<br />배팅 화면으로 돌아갑니다
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 📺 TV 뉴스 하단 실시간 자막 티커 (조별 순자산 순위 속보 띠) */}
+                        {teams.length > 0 && (() => {
+                            const rankedNow = [...teams].sort((a, b) => (b.cash - b.debt) - (a.cash - a.debt));
+                            const tickerText = rankedNow
+                                .map((t, i) => `${i === 0 ? '👑' : `${i + 1}위`} ${t.name} 순자산 ${formatManwon(t.cash - t.debt)}${t.debt > 0 ? ` (빚 ${formatManwon(t.debt)})` : ''}`)
+                                .join('   |   ');
+                            return (
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    background: '#020617',
+                                    border: '1.5px solid #dc2626',
+                                    borderRadius: '12px',
+                                    overflow: 'hidden',
+                                    height: '42px',
+                                    flexShrink: 0
+                                }}>
+                                    <div style={{
+                                        background: '#dc2626',
+                                        color: '#ffffff',
+                                        padding: '0 16px',
+                                        height: '100%',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        fontWeight: '950',
+                                        fontSize: '0.88rem',
+                                        whiteSpace: 'nowrap',
+                                        flexShrink: 0
+                                    }}>
+                                        🔴 실시간 자산 속보
+                                    </div>
+                                    <div style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
+                                        <div style={{
+                                            display: 'inline-block',
+                                            paddingLeft: '100%',
+                                            animation: 'bofTickerScroll 22s linear infinite',
+                                            color: '#fef08a',
+                                            fontWeight: '900',
+                                            fontSize: '0.96rem'
+                                        }}>
+                                            {tickerText} &nbsp;&nbsp;&nbsp;•&nbsp;&nbsp;&nbsp; {tickerText}
+                                        </div>
+                                    </div>
+                                    <style>{`
+                                        @keyframes bofTickerScroll {
+                                            0% { transform: translateX(0%); }
+                                            100% { transform: translateX(-50%); }
+                                        }
+                                    `}</style>
+                                </div>
+                            );
+                        })()}
+                    </div>
+                );
+            })()}
+
             {/* 🥁 3-2-1 드럼롤 결과 공개 카운트다운 오버레이 */}
             {revealCountdown !== null && (
                 <div
@@ -3761,7 +4570,7 @@ export default function BettingOnFactGame({
                     }}
                 >
                     <div style={{ fontSize: '1.25rem', fontWeight: '900', color: '#fde047', letterSpacing: '0.06em' }}>
-                        🥁 두구두구두구… {currentNews?.stockName} 실제 주가는?!
+                        🥁 두구두구두구… 비공개 종목의 정체와 실제 주가는?!
                     </div>
                     <div style={{
                         fontSize: '7.5rem',
@@ -3852,10 +4661,13 @@ export default function BettingOnFactGame({
                 </div>
             )}
 
-            {/* 화면 중앙 드라마틱 결과 팝업 (아무 곳이나 클릭하면 닫히고 상세 결과 화면 표시) */}
+            {/* 화면 중앙 드라마틱 결과 팝업 (아무 곳이나 클릭하면 조별 정산 & 실시간 순위 확대창으로 이동) */}
             {showResultPopup && phase === 'result' && currentNews && (
                 <div
-                    onClick={() => setShowResultPopup(false)}
+                    onClick={() => {
+                        setShowResultPopup(false);
+                        if (teams.length > 0) setShowSettlementPopup(true);
+                    }}
                     style={{
                         position: 'fixed',
                         inset: 0,
@@ -3899,8 +4711,16 @@ export default function BettingOnFactGame({
                             ROUND {currentIndex + 1} 실제 주가 결과 발표!
                         </div>
 
-                        <div style={{ fontSize: '1.5rem', fontWeight: '950', color: '#fef08a' }}>
-                            {currentNews.stockName}
+                        <div style={{
+                            fontSize: '1.55rem',
+                            fontWeight: '950',
+                            color: '#fef08a',
+                            background: 'rgba(0,0,0,0.28)',
+                            padding: '8px 22px',
+                            borderRadius: '16px',
+                            border: '1.5px solid rgba(254, 240, 138, 0.55)'
+                        }}>
+                            🔓 종목 공개: {currentNews.stockName}
                         </div>
 
                         <div style={{
@@ -3909,7 +4729,7 @@ export default function BettingOnFactGame({
                             lineHeight: 1.1,
                             textShadow: '0 6px 20px rgba(0,0,0,0.35)'
                         }}>
-                            {isUpAnswer ? '📈 상승!' : '📉 하락!'} {currentNews.changePct}
+                            {isUpAnswer ? '📈 상승!' : '📉 하락!'} {getEffectiveChangeInfo(currentNews, revealedBoost10x).appliedPctText}
                         </div>
 
                         {(currentNews.priceAtNews || currentNews.priceAfter) && (
@@ -3953,9 +4773,9 @@ export default function BettingOnFactGame({
                                     >
                                         {t.name}:{' '}
                                         {t.lastResult === 'win'
-                                            ? `🎯 +${formatManwon(t.lastDelta)}`
+                                            ? `🎯 +${formatManwon(t.lastDelta)}${t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}`
                                             : t.lastResult === 'lose'
-                                                ? `💥 ${formatManwon(t.lastDelta)}`
+                                                ? `💥 ${formatManwon(t.lastDelta)}${t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}`
                                                 : '미배팅'}
                                     </div>
                                 ))}
@@ -3971,11 +4791,152 @@ export default function BettingOnFactGame({
                             padding: '7px 18px',
                             borderRadius: '999px'
                         }}>
-                            👆 화면 아무 곳이나 클릭하면 상세 해설 & 순위표를 확인합니다
+                            {teams.length > 0
+                                ? '👆 화면 아무 곳이나 클릭하면 조별 배팅 정산 & 실시간 순위를 크게 확인합니다'
+                                : '👆 화면 아무 곳이나 클릭하면 상세 해설 & 순위표를 확인합니다'}
                         </div>
                     </div>
                 </div>
             )}
+
+            {/* 💼 조별 배팅 정산 & 실시간 순위 풀스크린 확대창 (아무 곳이나 클릭하면 원래 화면으로 복귀) */}
+            {showSettlementPopup && phase === 'result' && teams.length > 0 && (() => {
+                const ranked = [...teams].sort((a, b) => (b.cash - b.debt) - (a.cash - a.debt));
+                return (
+                    <div
+                        onClick={() => setShowSettlementPopup(false)}
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            background: 'rgba(2, 6, 23, 0.88)',
+                            zIndex: 9999,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '24px',
+                            backdropFilter: 'blur(8px)',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        <div style={{
+                            width: '100%',
+                            maxWidth: '960px',
+                            maxHeight: '92vh',
+                            overflowY: 'auto',
+                            background: 'linear-gradient(155deg, #0f172a 0%, #1e293b 100%)',
+                            borderRadius: '28px',
+                            border: '3px solid #facc15',
+                            padding: '26px 30px',
+                            color: '#ffffff',
+                            boxShadow: '0 30px 80px rgba(0,0,0,0.65)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '16px'
+                        }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '2px solid rgba(250, 204, 21, 0.35)', paddingBottom: '12px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                    <span style={{ background: '#facc15', color: '#0f172a', padding: '5px 14px', borderRadius: '999px', fontSize: '0.92rem', fontWeight: '950' }}>
+                                        ROUND {currentIndex + 1} 정산
+                                    </span>
+                                    <span style={{ fontSize: '1.55rem', fontWeight: '950', color: '#ffffff' }}>
+                                        💼 조별 배팅 정산 & 실시간 순위
+                                    </span>
+                                </div>
+                                <span style={{ fontSize: '0.9rem', fontWeight: '850', color: '#cbd5e1' }}>
+                                    최종 금액 = 보유 현금 − 사채 원리금(원금+이자100%)
+                                </span>
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {ranked.map((t, idx) => {
+                                    const netWorth = t.cash - t.debt;
+                                    const medal = idx === 0 ? '👑' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}위`;
+                                    return (
+                                        <div
+                                            key={t.id}
+                                            style={{
+                                                display: 'flex',
+                                                justifyContent: 'space-between',
+                                                alignItems: 'center',
+                                                flexWrap: 'wrap',
+                                                gap: '12px',
+                                                padding: '14px 18px',
+                                                borderRadius: '16px',
+                                                background: idx === 0
+                                                    ? 'linear-gradient(90deg, rgba(250, 204, 21, 0.24) 0%, rgba(234, 179, 8, 0.12) 100%)'
+                                                    : 'rgba(255, 255, 255, 0.07)',
+                                                border: idx === 0 ? '2px solid #facc15' : '1.5px solid rgba(148, 163, 184, 0.25)'
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                                <span style={{ fontSize: '1.55rem', fontWeight: '950', minWidth: '42px', textAlign: 'center' }}>{medal}</span>
+                                                <span style={{ fontSize: '1.32rem', fontWeight: '950', color: '#ffffff' }}>{t.name}</span>
+                                                {t.lastResult === 'win' && (
+                                                    <span style={{ fontSize: '0.96rem', fontWeight: '950', color: '#052e16', background: '#86efac', padding: '4px 12px', borderRadius: '999px' }}>
+                                                        🎯 적중 +{formatManwon(t.lastDelta)}
+                                                        {t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}
+                                                        {t.lastMinorityBonus ? ' 🔥소수파+20%' : ''}
+                                                    </span>
+                                                )}
+                                                {t.lastResult === 'lose' && (
+                                                    <span style={{ fontSize: '0.96rem', fontWeight: '950', color: '#fef2f2', background: '#dc2626', padding: '4px 12px', borderRadius: '999px' }}>
+                                                        💥 실패 {formatManwon(t.lastDelta)}
+                                                        {t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}
+                                                    </span>
+                                                )}
+                                                {t.lastResult === 'none' && (
+                                                    <span style={{ fontSize: '0.9rem', fontWeight: '850', color: '#cbd5e1', background: 'rgba(255,255,255,0.12)', padding: '4px 11px', borderRadius: '999px' }}>
+                                                        미배팅
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '1rem', fontWeight: '850' }}>
+                                                <span style={{ color: '#e2e8f0' }}>
+                                                    💵 배팅 전 {formatManwon(t.lastPrevCash !== undefined ? t.lastPrevCash : t.cash)} →
+                                                </span>
+                                                {t.debt > 0 && (
+                                                    <span style={{ color: '#fca5a5' }}>
+                                                        (💸 원리금 {formatManwon(t.debt)} 차감)
+                                                    </span>
+                                                )}
+                                                <span style={{
+                                                    fontSize: '1.28rem',
+                                                    fontWeight: '950',
+                                                    color: netWorth >= 0 ? '#fde047' : '#fca5a5',
+                                                    background: netWorth >= 0 ? 'rgba(37, 99, 235, 0.35)' : 'rgba(220, 38, 38, 0.35)',
+                                                    border: netWorth >= 0 ? '1.5px solid #60a5fa' : '1.5px solid #f87171',
+                                                    padding: '5px 14px',
+                                                    borderRadius: '11px'
+                                                }}>
+                                                    최종 {formatManwon(netWorth)}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            <div style={{
+                                textAlign: 'center',
+                                marginTop: '4px',
+                                fontSize: '0.95rem',
+                                fontWeight: '850',
+                                color: '#fde047',
+                                background: 'rgba(0,0,0,0.32)',
+                                padding: '9px 18px',
+                                borderRadius: '999px',
+                                alignSelf: 'center'
+                            }}>
+                                👆 화면 아무 곳이나 클릭하면 원래 화면(상세 해설)으로 돌아갑니다
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
+
+            {/* 게임 가이드 모달 (진행 중 언제든 다시 열기 가능) */}
+            <BettingGuideModal open={showGuideModal} onClose={() => setShowGuideModal(false)} />
 
             {/* 호스트 전용: 조별 모바일 배팅 QR 코드 팝업 모달 */}
             {showQrModal && joinUrl && (

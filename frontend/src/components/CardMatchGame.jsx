@@ -171,11 +171,14 @@ function CardThemeSidebar({ items, isItemMatched, isHost = true }) {
         <div style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: '6px',
-            width: isHost ? '150px' : '120px',
-            minWidth: isHost ? '140px' : '110px',
+            gap: 'clamp(3px, 0.5vh, 6px)',
+            width: isHost ? 'clamp(128px, 13vw, 180px)' : '120px',
+            minWidth: isHost ? '122px' : '110px',
+            height: isHost ? '100%' : 'auto',
+            minHeight: 0,
             boxSizing: 'border-box',
-            userSelect: 'none'
+            userSelect: 'none',
+            flexShrink: 0
         }}>
             {/* 상단 섹션 타이틀 - 번호 일체 제거 */}
             <div style={{
@@ -195,11 +198,13 @@ function CardThemeSidebar({ items, isItemMatched, isHost = true }) {
                 <span>🃏 출제 카드</span>
             </div>
 
-            {/* 카드 5개 세로 나열 */}
+            {/* 카드 5개 세로 나열 (TV/모니터 높이에 자동 맞춤) */}
             <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px'
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateRows: 'repeat(5, minmax(0, 1fr))',
+                gap: 'clamp(3px, 0.6vh, 6px)'
             }}>
                 {items.map((item, idx) => {
                     const itemName = item.name || (item.flag ? item.flag.replace('.jpg', '') : '');
@@ -227,7 +232,8 @@ function CardThemeSidebar({ items, isItemMatched, isHost = true }) {
                                 boxSizing: 'border-box',
                                 position: 'relative',
                                 overflow: 'hidden',
-                                height: '64px'
+                                height: '100%',
+                                minHeight: 0
                             }}
                         >
                             {/* 미니 썸네일 (국기/인물 실제 사진 또는 이모지) */}
@@ -708,12 +714,14 @@ export default function CardMatchGame({
             display: 'flex',
             flexDirection: 'column',
             width: '100%',
-            height: '100%',
+            height: isHost ? 'calc(100vh - 136px)' : '100%',
+            maxHeight: isHost ? 'calc(100vh - 136px)' : 'none',
+            overflow: isHost ? 'hidden' : 'visible',
             alignItems: 'center',
-            justifyContent: 'flex-start',
-            gap: '8px',
+            justifyContent: 'space-between',
+            gap: isHost ? 'clamp(4px, 0.7vh, 8px)' : '8px',
             boxSizing: 'border-box',
-            maxWidth: isHost ? '880px' : '460px',
+            maxWidth: isHost ? '100%' : '460px',
             margin: '0 auto',
             position: 'relative'
         }}>
@@ -837,14 +845,16 @@ export default function CardMatchGame({
                 </div>
             </div>
 
-            {/* CARD GAME CENTER BOARD + LEFT/RIGHT THEME PREVIEW SIDEBARS */}
+            {/* CARD GAME CENTER BOARD + LEFT/RIGHT THEME PREVIEW SIDEBARS (TV/모니터 자동 맞춤) */}
             <div style={{
+                flex: isHost ? 1 : 'none',
+                minHeight: 0,
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: isHost ? 'stretch' : 'center',
                 justifyContent: 'center',
-                gap: isHost ? '14px' : '8px',
+                gap: isHost ? 'clamp(8px, 1.2vw, 18px)' : '8px',
                 width: '100%',
-                maxWidth: isHost ? '860px' : '460px',
+                maxWidth: isHost ? '100%' : '460px',
                 boxSizing: 'border-box',
                 position: 'relative'
             }}>
@@ -857,15 +867,16 @@ export default function CardMatchGame({
                     />
                 )}
 
-                {/* 20 CARDS GRID (Explicit cols & rows, Aspect Ratio 5/4 on Host, 4/5 on Mobile) */}
+                {/* 20 CARDS GRID (TV/모니터 어떤 크기·확대 비율에서도 한 화면에 자동 맞춤) */}
             <div style={{
                 display: 'grid',
-                gridTemplateColumns: `repeat(${cols}, 1fr)`,
-                gridTemplateRows: `repeat(${rows}, 1fr)`,
-                gap: isHost ? '6px' : '5px',
-                width: '100%',
-                maxWidth: isHost ? '500px' : '380px',
-                maxHeight: isHost ? '380px' : 'calc(100vh - 180px)',
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+                gap: isHost ? 'clamp(4px, 0.7vh, 8px)' : '5px',
+                height: isHost ? '100%' : 'auto',
+                width: isHost ? 'auto' : '100%',
+                maxWidth: isHost ? 'calc(100% - 280px)' : '380px',
+                maxHeight: isHost ? '100%' : 'calc(100vh - 180px)',
                 aspectRatio: isHost ? '5 / 4' : '4 / 5',
                 margin: '0 auto',
                 boxSizing: 'border-box'

@@ -16,12 +16,13 @@ import BettingOnFactGame from '../components/BettingOnFactGame';
 import CardMatchGame from '../components/CardMatchGame';
 import TetrisGame from '../components/TetrisGame';
 import BrickBreakerGame from '../components/BrickBreakerGame';
-import AirplaneGame from '../components/AirplaneGame';
+import PunchGame from '../components/PunchGame';
+import PersonalColorStudio from '../components/PersonalColorStudio';
 
 import { SamokGame, OmokGame } from '../components/SamokGame';
 import { OthelloGame, JanggiGame, ChessGame } from '../components/BoardGames2P';
 import { MinesweeperGame } from '../components/MinesweeperGame';
-export { CardMatchGame, TetrisGame, BrickBreakerGame, AirplaneGame, SamokGame, OmokGame, OthelloGame, JanggiGame, ChessGame, MinesweeperGame };
+export { CardMatchGame, TetrisGame, BrickBreakerGame, PunchGame, SamokGame, OmokGame, OthelloGame, JanggiGame, ChessGame, MinesweeperGame };
 
 function getOrCreateClientId() {
     let cid = null;
@@ -1841,7 +1842,7 @@ export default function Participant({ socket }) {
                             {(gameId === 'omok' || gameId === 'samok') && '사목'}
                             {gameId === 'ladder' && '사다리 타기'}
                             {gameId === 'fortune' && '포춘 쿠키'}
-                            {(gameId === 'nunchi_game' || gameId === 'spot_difference') && '눈치 게임'}
+                            {(gameId === 'nunchi_game' || gameId === 'spot_difference') && '타임어택'}
                             {gameId === 'janggi' && '장기'}
                             {gameId === 'chess' && '체스'}
                             {(gameId === 'card_game' || gameId === 'card_poker') && '카드 게임'}
@@ -1853,7 +1854,8 @@ export default function Participant({ socket }) {
                             {gameId === 'speed_numbers' && '숫자 순서'}
                             {gameId === 'tetris' && '미니 테트리스'}
                             {gameId === 'brick_breaker' && '벽돌깨기'}
-                            {(gameId === 'timeattack' || gameId === 'airplane_game') && '비행기게임 (Xenon 2)'}
+                            {(gameId === 'timeattack' || gameId === 'airplane_game') && '펀치게임'}
+                            {gameId === 'personal_color' && '퍼스널컬러'}
                         </h2>
 
                         {gameId === 'yutnori' && <YutnoriGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
@@ -1910,7 +1912,8 @@ export default function Participant({ socket }) {
                         )}
                         {gameId === 'tetris' && <TetrisGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} isHost={false} baseScore={myScore} />}
                         {gameId === 'brick_breaker' && <BrickBreakerGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} isHost={false} baseScore={myScore} />}
-                        {(gameId === 'timeattack' || gameId === 'airplane_game') && <AirplaneGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} isHost={false} baseScore={myScore} />}
+                        {(gameId === 'timeattack' || gameId === 'airplane_game') && <PunchGame socket={socket} pin={pin} nickname={nickname} groupId={groupId} isHost={false} baseScore={myScore} onScoreUpdate={(s) => setMyScore(s)} />}
+                        {gameId === 'personal_color' && <PersonalColorStudio socket={socket} pin={pin} nickname={nickname} isHost={false} />}
                     </div>
                 )}
             </div>

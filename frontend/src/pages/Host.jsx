@@ -34,7 +34,8 @@ import {
 import CardMatchGame from '../components/CardMatchGame';
 import CardThemeBar from '../components/CardThemeBar';
 import TetrisGame from '../components/TetrisGame';
-import AirplaneGame from '../components/AirplaneGame';
+import PunchGame from '../components/PunchGame';
+import PersonalColorStudio from '../components/PersonalColorStudio';
 import MultiplayerLiveSpectator from '../components/MultiplayerLiveSpectator';
 import StockGame from '../components/StockGame';
 import BettingOnFactGame from '../components/BettingOnFactGame';
@@ -2311,7 +2312,7 @@ export default function Host({ socket }) {
                         }}>
                             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
                                 {/* Online Mode with Participants: Show Live Spectating OR allow Host PC Play */}
-                                {!isOffline && participants.length > 0 && hostBoardMode !== 'pc' && gameId !== 'stock_game' && gameId !== 'betting_on_fact' && gameId !== 'nunchi_game' && gameId !== 'spot_difference' && !['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) ? (
+                                {!isOffline && participants.length > 0 && hostBoardMode !== 'pc' && gameId !== 'stock_game' && gameId !== 'betting_on_fact' && gameId !== 'nunchi_game' && gameId !== 'spot_difference' && gameId !== 'timeattack' && gameId !== 'airplane_game' && gameId !== 'personal_color' && !['omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) ? (
                                     <div style={{ width: '100%', height: '100%', minHeight: '520px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '7px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', flexWrap: 'wrap' }}>
                                             <span style={{ fontSize: '0.84rem', fontWeight: '900', color: '#1e3a8a' }}>
@@ -2342,7 +2343,7 @@ export default function Host({ socket }) {
                                     </div>
                                 ) : (
                                     /* Offline Mode or Host Solo or Host PC Play */
-                                    <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact') ? '100%' : ((gameId === 'omok' || gameId === 'samok' || gameId === 'othello' || gameId === 'janggi' || gameId === 'chess' || gameId === 'minesweeper') ? '920px' : '540px') }}>
+                                    <div style={{ width: '100%', height: (gameId === 'stock_game' || gameId === 'betting_on_fact') ? '100%' : 'auto', maxWidth: (gameId === 'card_match' || gameId === 'stock_game' || gameId === 'spot_difference' || gameId === 'betting_on_fact' || gameId === 'timeattack' || gameId === 'airplane_game' || gameId === 'personal_color') ? '100%' : ((gameId === 'omok' || gameId === 'samok' || gameId === 'othello' || gameId === 'janggi' || gameId === 'chess' || gameId === 'minesweeper') ? '920px' : '540px') }}>
                                         {!isOffline && participants.length > 0 && hostBoardMode === 'pc' && !['stock_game', 'betting_on_fact', 'nunchi_game', 'spot_difference', 'omok', 'samok', 'othello', 'janggi', 'chess', 'minesweeper'].includes(gameId) && (
                                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', padding: '7px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', flexWrap: 'wrap' }}>
                                                 <span style={{ fontSize: '0.82rem', fontWeight: '900', color: '#1e3a8a' }}>
@@ -2417,7 +2418,8 @@ export default function Host({ socket }) {
                                         })()}
                                         {gameId === 'tetris' && <TetrisGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'brick_breaker' && <BrickBreakerGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
-                                        {(gameId === 'timeattack' || gameId === 'airplane_game') && <AirplaneGame socket={socket} pin={location.state?.pin || pin} isHost={true} />}
+                                        {(gameId === 'timeattack' || gameId === 'airplane_game') && <PunchGame socket={socket} pin={location.state?.pin || pin} isHost={true} participants={participants} />}
+                                        {gameId === 'personal_color' && <PersonalColorStudio socket={socket} pin={location.state?.pin || pin} isHost={true} />}
                                         {gameId === 'memory_game' && <MemoryGame />}
                                         {gameId === 'pass_bomb' && <PassBombGame />}
                                         {(gameId === 'nunchi_game' || gameId === 'spot_difference') && (

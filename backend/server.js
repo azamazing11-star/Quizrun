@@ -189,6 +189,17 @@ async function verifyTunnelReachability(url, maxAttempts = 8) {
 
   if (currentVerifyingUrl !== url) return false;
 
+  // Local PC DNS can lag behind mobile 5G DNS for fresh trycloudflare.com subdomains.
+  // Keep the URL active if cloudflared is still running so smartphones can connect immediately.
+  if (cloudflaredProc && !cloudflaredProc.killed) {
+    console.log(`[Tunnel] Local DNS probe timed out, activating Cloudflare URL anyway: ${url}`);
+    activeTunnelUrl = url;
+    isTunnelVerifying = false;
+    broadcastTunnelUpdate();
+    startTunnelHealthMonitor();
+    return true;
+  }
+
   console.warn('[Tunnel] Verification timed out for URL, keeping fallback');
   isTunnelVerifying = false;
   broadcastTunnelUpdate();
@@ -328,9 +339,9 @@ function startCloudflaredTunnel() {
     broadcastTunnelUpdate();
   }
 
-  console.log('[Tunnel] Starting Cloudflare Universal Tunnel on port 5173...');
+  console.log('[Tunnel] Starting Cloudflare Universal Tunnel (HTTP/2) on port 5173...');
   try {
-    cloudflaredProc = spawn(binPath, ['tunnel', '--url', 'http://localhost:5173'], {
+    cloudflaredProc = spawn(binPath, ['tunnel', '--protocol', 'http2', '--no-autoupdate', '--url', 'http://localhost:5173'], {
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -439,30 +450,38 @@ process.on('exit', () => {
 
 function getAllLocalIPs() {
   const interfaces = os.networkInterfaces();
-  const candidates = [];
+  const realCandidates = [];
+  const virtualCandidates = [];
+  const virtualAdapterRegex = /wsl|hyper-v|vethernet|virtualbox|vmware|docker|vbox|loopback|bluetooth|teredo|isatap/i;
+
   for (const name of Object.keys(interfaces)) {
+    const isVirtual = virtualAdapterRegex.test(name);
     for (const iface of interfaces[name]) {
       if (iface.family === 'IPv4' && !iface.internal) {
         // Exclude APIPA self-assigned IPs (169.254.x.x)
         if (!iface.address.startsWith('169.254.')) {
-          candidates.push(iface.address);
+          if (isVirtual) {
+            virtualCandidates.push(iface.address);
+          } else {
+            realCandidates.push(iface.address);
+          }
         }
       }
     }
   }
-  return candidates;
+  return realCandidates.length > 0 ? realCandidates : virtualCandidates;
 }
 
 function getLocalIP() {
   const candidates = getAllLocalIPs();
-  // Priority order:
+  // Priority order (after excluding WSL/Hyper-V/Docker virtual adapters):
   // 1. 192.168.x.x (Standard Home Wi-Fi / Hotspot)
-  // 2. 172.16-31.x.x (iPhone / Android Mobile Tethering)
-  // 3. 10.x.x.x (Institutional / School Wi-Fi)
+  // 2. 10.x.x.x (Institutional / School / Office Wi-Fi)
+  // 3. 172.16-31.x.x (iPhone / Android Mobile Tethering)
   // 4. Any other non-internal IPv4
   const best = candidates.find(ip => ip.startsWith('192.168.')) || 
-               candidates.find(ip => /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip)) || 
                candidates.find(ip => ip.startsWith('10.')) || 
+               candidates.find(ip => /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(ip)) || 
                candidates[0] || 
                'localhost';
   return best;

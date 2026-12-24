@@ -24,7 +24,7 @@ const ICON_MAP = {
     '건축': <Landmark size={24} color="#4b5563" />,
     '자연': <Leaf size={24} color="#16a34a" />,
     '우주': <Moon size={24} color="#1e1b4b" />,
-    '철학': <Book size={24} color="#92400e" />,
+    '퍼스널컬러': <Palette size={24} color="#ec4899" />,
     '심리': <BookOpen size={24} color="#be185d" />,
     '법': <Scale size={24} color="#1f2937" />,
     '언어': <Languages size={24} color="#4f46e5" />,
@@ -53,9 +53,9 @@ const ICON_MAP = {
     '배팅온팩트': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg>,
     '미니 테트리스': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9333ea" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3h6v6H3zM9 9h6v6H9zM15 3h6v6h-6zM3 15h6v6H3z"/></svg>,
     '벽돌깨기': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="18" width="16" height="3" rx="1"/><circle cx="12" cy="10" r="3"/><path d="m14 7-4-4"/></svg>,
-    '비행기게임': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2L9 9H3L7 14L5 21L12 17L19 21L17 14L21 9H15L12 2Z"/></svg>,
-    '타임어택': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2L9 9H3L7 14L5 21L12 17L19 21L17 14L21 9H15L12 2Z"/></svg>,
-    '눈치 게임': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>,
+    '펀치게임': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M18 11V7a2 2 0 0 0-2-2h-1a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2H8a2 2 0 0 0-2 2v5"/><path d="M6 12a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-1"/><path d="M8 15v3a3 3 0 0 0 3 3h2a3 3 0 0 0 3-3v-3"/></svg>,
+    '타임어택': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>,
+    '블라인드 10': <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>,
     '운세': <Sparkles size={24} color="#d946ef" />
 };
 
@@ -66,9 +66,9 @@ const getIconByTitle = (title) => {
 
 const MULTIPLAYER_GAMES = [
     { id: 'fortune', title: '운세', bg: '#fdf4ff', count: 0 },
-    { id: 'nunchi_game', title: '눈치 게임', bg: '#fef3c7', count: 0 },
+    { id: 'nunchi_game', title: '타임어택', bg: '#fef3c7', count: 0 },
     { id: 'ladder', title: '사다리 타기', bg: '#ffedd5', count: 0 },
-    { id: 'timeattack', title: '비행기게임', bg: '#e0f2fe', count: 0 },
+    { id: 'timeattack', title: '펀치게임', bg: '#fee2e2', count: 0 },
     { id: 'word_bomb', title: '단어 폭탄', bg: '#ffe4e6', count: 0 },
     { id: 'ox_run', title: 'OX 런', bg: '#d1fae5', count: 0 },
     { id: 'catch_mind', title: '그림 퀴즈', bg: '#fef9c3', count: 0 },
@@ -332,8 +332,8 @@ export default function Home({ socket }) {
                 const parsed = JSON.parse(saved);
                 const remapped = Array.isArray(parsed) ? parsed.map(g => {
                     if (g.id === 'card_poker' || g.title === '포커 카드') return { ...g, id: 'card_game', title: '카드 게임' };
-                    if (g.id === 'spot_difference' || g.title === '숨은 그림 찾기') return { ...g, id: 'nunchi_game', title: '눈치 게임', bg: '#fef3c7' };
-                    if (g.id === 'timeattack' || g.title === '타임어택') return { ...g, id: 'timeattack', title: '비행기게임', bg: '#e0f2fe' };
+                    if (g.id === 'spot_difference' || g.id === 'nunchi_game' || g.title === '숨은 그림 찾기' || g.title === '눈치 게임' || g.title === '블라인드 10') return { ...g, id: 'nunchi_game', title: '타임어택', bg: '#fef3c7' };
+                    if (g.id === 'timeattack' || g.title === '비행기게임') return { ...g, id: 'timeattack', title: '펀치게임', bg: '#fee2e2' };
                     return g;
                 }) : [];
                 const validIds = new Set(MULTIPLAYER_GAMES.map(g => g.id));
@@ -383,7 +383,8 @@ export default function Home({ socket }) {
 
         const handleUpdate = (newConfig) => {
             if (newConfig && newConfig.quizzes) {
-                setQuizzes(newConfig.quizzes);
+                const normalizedQuizzes = newConfig.quizzes.map(q => (q.id === 'phil' || q.title === '철학') ? { ...q, id: 'phil', title: '퍼스널컬러', bg: '#fce7f3' } : q);
+                setQuizzes(normalizedQuizzes);
                 try {
                     localStorage.setItem('quizrun_cached_quizzes', JSON.stringify(newConfig.quizzes));
                 } catch (e) {}
@@ -422,7 +423,8 @@ export default function Home({ socket }) {
 
             socket.emit('config:load', (res) => {
                 if (res && res.success && res.config && res.config.quizzes) {
-                    setQuizzes(res.config.quizzes);
+                    const normalizedQuizzes = res.config.quizzes.map(q => (q.id === 'phil' || q.title === '철학') ? { ...q, id: 'phil', title: '퍼스널컬러', bg: '#fce7f3' } : q);
+                    setQuizzes(normalizedQuizzes);
                     try {
                         localStorage.setItem('quizrun_cached_quizzes', JSON.stringify(res.config.quizzes));
                     } catch (e) {}
@@ -1347,7 +1349,7 @@ export default function Home({ socket }) {
                         onClick={() => {
                             const normalizedGameId = (quiz.id === 'card_game' || quiz.title === '카드 게임')
                                 ? 'card_poker'
-                                : ((quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '타임어택') ? 'timeattack' : quiz.id);
+                                : ((quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '펀치게임') ? 'timeattack' : quiz.id);
 
                             if (isGameLobby) {
                                 // Ladder Game is unified to offline interactive logic across both online & offline modes
@@ -1361,8 +1363,8 @@ export default function Home({ socket }) {
                                     handleNavWithSync('/ladder');
                                 } else if (quiz.id === 'spot_difference') {
                                     handleNavWithSync('/spot-difference');
-                                } else if (quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '타임어택') {
-                                    handleNavWithSync('/timeattack');
+                                } else if (quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '펀치게임') {
+                                    handleNavWithSync('/host', { isGame: true, gameId: 'timeattack', gameTitle: '펀치게임', pin: onlinePin });
                                 } else if (quiz.id === 'card_game' || quiz.id === 'card_poker' || quiz.title === '카드 게임') {
                                     handleNavWithSync('/card-game');
                                 } else {
@@ -1375,14 +1377,16 @@ export default function Home({ socket }) {
                                 if (editingId !== quiz.id) {
                                     if (quiz.id === 'ladder' || quiz.title === '사다리' || quiz.title === '사다리 타기') {
                                         handleNavWithSync('/ladder');
+                                    } else if (quiz.id === 'phil' || quiz.title === '퍼스널컬러' || quiz.title === '철학') {
+                                        handleNavWithSync('/host', { isGame: true, gameId: 'personal_color', gameTitle: '퍼스널컬러', pin: onlinePin });
                                     } else {
                                         const isSpecialGameFolder = (
-                                            quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '타임어택'
+                                            quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '펀치게임'
                                         );
                                         if (isSpecialGameFolder && !isOffline) {
                                             handleNavWithSync('/host', { isGame: true, gameId: 'timeattack', gameTitle: quiz.title, pin: onlinePin });
-                                        } else if (quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '타임어택') {
-                                            handleNavWithSync('/timeattack');
+                                        } else if (quiz.id === 'timeattack' || quiz.title === '비행기게임' || quiz.title === '펀치게임') {
+                                            handleNavWithSync('/host', { isGame: true, gameId: 'timeattack', gameTitle: '펀치게임', pin: onlinePin });
                                         } else {
                                             handleNavWithSync(`/topic/${quiz.id}`);
                                         }

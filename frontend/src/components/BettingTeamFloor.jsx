@@ -1,16 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 
+export function roundToWonManwon(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(num * 10000) / 10000;
+}
+
 export function formatManwon(val) {
-    const n = Math.round(Number(val) || 0);
-    const sign = n < 0 ? '-' : '';
-    const abs = Math.abs(n);
-    if (abs >= 10000) {
-        const eok = Math.floor(abs / 10000);
-        const rem = abs % 10000;
-        return rem > 0 ? `${sign}${eok}억 ${rem.toLocaleString()}만원` : `${sign}${eok}억원`;
+    const totalWon = Math.round((Number(val) || 0) * 10000);
+    if (totalWon === 0) return '0원';
+    const sign = totalWon < 0 ? '-' : '';
+    const absWon = Math.abs(totalWon);
+    const eok = Math.floor(absWon / 100000000);
+    const man = Math.floor((absWon % 100000000) / 10000);
+    const rem = absWon % 10000;
+
+    if (eok > 0) {
+        const parts = [`${eok}억`];
+        if (man > 0) parts.push(`${man.toLocaleString()}만`);
+        if (rem > 0) parts.push(`${rem.toLocaleString()}원`);
+        else parts[parts.length - 1] += '원';
+        return `${sign}${parts.join(' ')}`;
     }
-    return `${sign}${abs.toLocaleString()}만원`;
+    if (man > 0) {
+        return rem > 0
+            ? `${sign}${man.toLocaleString()}만 ${rem.toLocaleString()}원`
+            : `${sign}${man.toLocaleString()}만원`;
+    }
+    return `${sign}${rem.toLocaleString()}원`;
 }
 
 // 0원이 아닌 조들 중에서 거꾸로 두 번째(하위 2위) 조의 보유 금액 계산
@@ -241,7 +259,7 @@ export function BettingTeamFloor({
                                         type="number"
                                         min={0}
                                         max={team.cash}
-                                        step={10}
+                                        step="any"
                                         disabled={!isHost}
                                         value={team.betAmount}
                                         onChange={(e) => onSetTeamAmount(team.id, e.target.value)}
@@ -261,14 +279,13 @@ export function BettingTeamFloor({
                                     <span style={{ fontSize: '0.68rem', fontWeight: '900', color: '#475569', flexShrink: 0 }}>만</span>
                                 </div>
 
-                                {/* 빠른 금액 퍼센트 칩 (10%, 25%, 50%, 올인) */}
+                                {/* 빠른 비율 칩 (25%, 50%, 올인) + 직접 비율(%) 입력 칸 */}
                                 {isHost && (
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '2px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.35fr', gap: '2px', alignItems: 'center' }}>
                                         {[
-                                            { label: '10%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.1)) : 0) },
-                                            { label: '25%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.25)) : 0) },
-                                            { label: '50%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? Math.max(1, Math.round(team.cash * 0.5)) : 0) },
-                                            { label: '올인', action: () => onSetTeamAmount(team.id, team.cash), hot: true }
+                                            { label: '25%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? roundToWonManwon(team.cash * 0.25) : 0) },
+                                            { label: '50%', action: () => onSetTeamAmount(team.id, team.cash > 0 ? roundToWonManwon(team.cash * 0.5) : 0) },
+                                            { label: '올인', action: () => onSetTeamAmount(team.id, roundToWonManwon(team.cash)), hot: true }
                                         ].map((chip, cIdx) => (
                                             <button
                                                 key={cIdx}
@@ -288,6 +305,31 @@ export function BettingTeamFloor({
                                                 {chip.label}
                                             </button>
                                         ))}
+                                        <div style={{ display: 'flex', alignItems: 'center', background: '#ffffff', border: '1px solid #94a3b8', borderRadius: '5px', padding: '0 3px' }}>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                max={100}
+                                                placeholder="직접"
+                                                title="원하는 배팅 비율(%)을 직접 입력"
+                                                onChange={(e) => {
+                                                    const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                                                    onSetTeamAmount(team.id, team.cash > 0 ? roundToWonManwon((team.cash * pct) / 100) : 0);
+                                                }}
+                                                style={{
+                                                    width: '100%',
+                                                    minWidth: 0,
+                                                    border: 'none',
+                                                    outline: 'none',
+                                                    fontSize: '0.65rem',
+                                                    fontWeight: '900',
+                                                    textAlign: 'right',
+                                                    color: '#0f172a',
+                                                    padding: '1px 0'
+                                                }}
+                                            />
+                                            <span style={{ fontSize: '0.62rem', fontWeight: '900', color: '#64748b', flexShrink: 0 }}>%</span>
+                                        </div>
                                     </div>
                                 )}
 
@@ -318,7 +360,7 @@ export function BettingTeamFloor({
                                             type="button"
                                             disabled={team.usedInsurance}
                                             onClick={() => onToggleTeamCard?.(team.id, 'insurance')}
-                                            title={team.usedInsurance ? '이미 사용한 절반 보험 카드' : '1회용: 실패 시 배팅금 50% 환급!'}
+                                            title={team.usedInsurance ? '이미 사용한 절반 보험 카드' : '1회용: 실패 시 손실액 50% 감면!'}
                                             style={{
                                                 padding: '2px 2px',
                                                 borderRadius: '5px',
@@ -621,7 +663,7 @@ export function TeamSettlementBoard({ teams, isFinal = false }) {
                     {isFinal ? '🏆 최종 정산 순위표 (사채 원금 + 이자 100% 차감)' : '💼 이번 라운드 조별 배팅 정산 & 실시간 순위'}
                 </span>
                 <span style={{ fontSize: '0.72rem', fontWeight: '800', color: '#64748b' }}>
-                    최종 금액 = 보유 현금 − 사채 원리금(원금+이자100%)
+                    주가 등락률(%) 적용 정산 · 최종 금액 = 보유 현금 − 사채 원리금(원금+이자100%)
                 </span>
             </div>
 
@@ -650,17 +692,24 @@ export function TeamSettlementBoard({ teams, isFinal = false }) {
                                 {!isFinal && t.lastResult === 'win' && (
                                     <span style={{ fontSize: '0.74rem', fontWeight: '900', color: '#15803d', background: '#dcfce7', padding: '2px 7px', borderRadius: '999px' }}>
                                         🎯 적중 +{formatManwon(t.lastDelta)}
+                                        {t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}
+                                        {t.lastMinorityBonus ? ' 🔥소수파+20%' : ''}
                                     </span>
                                 )}
                                 {!isFinal && t.lastResult === 'lose' && (
                                     <span style={{ fontSize: '0.74rem', fontWeight: '900', color: '#b91c1c', background: '#fee2e2', padding: '2px 7px', borderRadius: '999px' }}>
                                         💥 실패 {formatManwon(t.lastDelta)}
+                                        {t.lastBetAmount > 0 && t.lastAppliedPct ? ` (${formatManwon(t.lastBetAmount)}×${t.lastAppliedPct}%)` : ''}
                                     </span>
                                 )}
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: '850', flexWrap: 'wrap' }}>
-                                <span style={{ color: '#334155' }}>💵 보유 {formatManwon(t.cash)}</span>
+                                <span style={{ color: '#334155' }}>
+                                    {!isFinal
+                                        ? `💵 배팅 전 ${formatManwon(t.lastPrevCash !== undefined ? t.lastPrevCash : t.cash)} →`
+                                        : `💵 보유 ${formatManwon(t.cash)}`}
+                                </span>
                                 {t.debt > 0 && (
                                     <span style={{ color: '#dc2626' }}>
                                         − 💸 원리금 {formatManwon(t.debt)} (원금 {formatManwon(t.loanPrincipal || 0)} + 이자 100%)
@@ -758,8 +807,8 @@ export function MobileTeamBetPanel({
     }
 
     const isLocked = Boolean(myTeam.betSubmitted && !isEditing);
-    const maxCash = Math.max(0, Number(myTeam.cash) || 0);
-    const safeAmt = Math.max(0, Math.min(maxCash, Math.floor(Number(draftAmount) || 0)));
+    const maxCash = Math.max(0, roundToWonManwon(myTeam.cash));
+    const safeAmt = Math.max(0, Math.min(maxCash, roundToWonManwon(draftAmount)));
 
     return (
         <div style={{
@@ -905,7 +954,7 @@ export function MobileTeamBetPanel({
                             type="number"
                             min={0}
                             max={maxCash}
-                            step={10}
+                            step="any"
                             value={draftAmount}
                             onChange={(e) => onChangeDraftAmount(e.target.value)}
                             style={{
@@ -922,11 +971,10 @@ export function MobileTeamBetPanel({
                         <span style={{ fontSize: '0.9rem', fontWeight: '900', color: '#475569' }}>만원</span>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.25fr', gap: '5px', alignItems: 'center' }}>
                         {[
-                            { label: '10%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.1)) : 0) },
-                            { label: '25%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.25)) : 0) },
-                            { label: '50%', action: () => onChangeDraftAmount(maxCash > 0 ? Math.max(1, Math.round(maxCash * 0.5)) : 0) },
+                            { label: '25%', action: () => onChangeDraftAmount(maxCash > 0 ? roundToWonManwon(maxCash * 0.25) : 0) },
+                            { label: '50%', action: () => onChangeDraftAmount(maxCash > 0 ? roundToWonManwon(maxCash * 0.5) : 0) },
                             { label: '올인', action: () => onChangeDraftAmount(maxCash), hot: true }
                         ].map((chip, idx) => (
                             <button
@@ -947,6 +995,20 @@ export function MobileTeamBetPanel({
                                 {chip.label}
                             </button>
                         ))}
+                        <div style={{ display: 'flex', alignItems: 'center', background: '#ffffff', border: '1.5px solid #94a3b8', borderRadius: '8px', padding: '4px 6px' }}>
+                            <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                placeholder="비율"
+                                onChange={(e) => {
+                                    const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                                    onChangeDraftAmount(maxCash > 0 ? roundToWonManwon((maxCash * pct) / 100) : 0);
+                                }}
+                                style={{ width: '100%', minWidth: 0, border: 'none', outline: 'none', fontSize: '0.82rem', fontWeight: '900', textAlign: 'right', color: '#0f172a' }}
+                            />
+                            <span style={{ fontSize: '0.78rem', fontWeight: '900', color: '#64748b' }}>%</span>
+                        </div>
                     </div>
 
                     {/* 1회용 전략 카드 + 속보 찌라시 (보유 현금 20%) */}
@@ -1047,6 +1109,111 @@ export function MobileTeamBetPanel({
                     </button>
                 </>
             )}
+        </div>
+    );
+}
+
+// 4. 최종 결과 화면용: 라운드별 조별 순자산 변동 꺾은선 그래프
+const TEAM_LINE_COLORS = [
+    '#ef4444', '#2563eb', '#10b981', '#f59e0b', '#8b5cf6',
+    '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1'
+];
+
+export function TeamAssetHistoryChart({ teams = [], history = [] }) {
+    if (!Array.isArray(history) || history.length < 2 || !Array.isArray(teams) || teams.length === 0) {
+        return null;
+    }
+
+    const width = 760;
+    const height = 220;
+    const padL = 56;
+    const padR = 24;
+    const padT = 18;
+    const padB = 30;
+
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    history.forEach(snap => {
+        teams.forEach(t => {
+            const v = snap.values?.[t.id] ?? 0;
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
+        });
+    });
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return null;
+    if (minVal === maxVal) { minVal -= 50; maxVal += 50; }
+    const padRange = Math.max(10, Math.round((maxVal - minVal) * 0.12));
+    const yMin = minVal - padRange;
+    const yMax = maxVal + padRange;
+    const ySpan = Math.max(1, yMax - yMin);
+
+    const getX = (idx) => padL + (idx / Math.max(1, history.length - 1)) * (width - padL - padR);
+    const getY = (val) => height - padB - ((val - yMin) / ySpan) * (height - padT - padB);
+
+    const yTicks = [yMin, Math.round((yMin + yMax) / 2), yMax];
+
+    return (
+        <div style={{
+            background: '#0f172a',
+            borderRadius: '18px',
+            border: '2px solid #334155',
+            padding: '14px 16px',
+            color: '#ffffff',
+            marginTop: '14px'
+        }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                <span style={{ fontSize: '0.96rem', fontWeight: '950', color: '#fde047' }}>
+                    📈 라운드별 조별 순자산 변동 그래프
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {teams.map((t, idx) => (
+                        <span key={t.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.76rem', fontWeight: '850', color: '#e2e8f0' }}>
+                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: TEAM_LINE_COLORS[idx % TEAM_LINE_COLORS.length], display: 'inline-block' }} />
+                            {t.name}
+                        </span>
+                    ))}
+                </div>
+            </div>
+
+            <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+                {/* 가로 눈금선 */}
+                {yTicks.map((tick, i) => {
+                    const y = getY(tick);
+                    return (
+                        <g key={i}>
+                            <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#334155" strokeWidth="1" strokeDasharray="3 3" />
+                            <text x={padL - 8} y={y + 4} textAnchor="end" fill="#94a3b8" fontSize="11" fontWeight="700">
+                                {Math.round(tick)}만
+                            </text>
+                        </g>
+                    );
+                })}
+
+                {/* X축 라운드 라벨 */}
+                {history.map((snap, idx) => (
+                    <text key={idx} x={getX(idx)} y={height - 8} textAnchor="middle" fill="#cbd5e1" fontSize="11" fontWeight="800">
+                        {snap.label}
+                    </text>
+                ))}
+
+                {/* 조별 꺾은선 */}
+                {teams.map((t, tIdx) => {
+                    const color = TEAM_LINE_COLORS[tIdx % TEAM_LINE_COLORS.length];
+                    const pts = history.map((snap, idx) => ({
+                        x: getX(idx),
+                        y: getY(snap.values?.[t.id] ?? 0)
+                    }));
+                    const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+                    return (
+                        <g key={t.id}>
+                            <path d={d} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                            {pts.map((p, i) => (
+                                <circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 5 : 3} fill={color} stroke="#0f172a" strokeWidth="1.5" />
+                            ))}
+                        </g>
+                    );
+                })}
+            </svg>
         </div>
     );
 }
